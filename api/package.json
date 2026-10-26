@@ -1,0 +1,13 @@
+{
+  "name": "sae-e-api",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/main.mjs",
+    "import": "node src/import.mjs",
+    "test": "node --test test/api.test.mjs"
+  }
+}
