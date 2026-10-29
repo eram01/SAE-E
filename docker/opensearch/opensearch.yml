@@ -1,0 +1,13 @@
+# OpenSearch node configuration for SAR-E (alternative to Elasticsearch,
+# same port 9200 and the same adapter API surface for basic queries).
+# Replaces the image's default opensearch.yml, so keep the first block.
+
+cluster.name: sare
+node.name: os01
+network.host: 0.0.0.0
+discovery.type: single-node
+
+# Local development only: security plugin disabled via DISABLE_SECURITY_PLUGIN.
+bootstrap.memory_lock: true
+
+# TODO: tuning, kept in sync with docker/elasticsearch/elasticsearch.yml.

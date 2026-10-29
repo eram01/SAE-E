@@ -1,0 +1,4 @@
+# Files mounted into Linux containers must keep LF line endings on Windows.
+docker/** text eol=lf
+compose.yaml text eol=lf
+.env.example text eol=lf

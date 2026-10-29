@@ -10,6 +10,7 @@ with ACLs, optimised for "find the documents a specific person can access".
 | [`script/`](script/README.md) | Synthetic dataset generator (shared input for all databases) |
 | [`api/`](api/README.md) | Node.js REST API with one adapter per database, contract tests |
 | `data/` | Generated datasets (not committed) |
+| [`compose.yaml`](compose.yaml), [`docker/`](docker/README.md) | Docker setup: one Compose profile per database, shared limits and config |
 
 ## Quick start
 

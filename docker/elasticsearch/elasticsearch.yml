@@ -1,0 +1,20 @@
+# Elasticsearch node configuration for SAR-E. Owner: Elasticsearch adapter.
+# Replaces the image's default elasticsearch.yml, so keep the first block.
+# Index mappings and settings are created by the adapter's init()
+# (see api/src/adapters/elasticsearch.mjs); ES_INDEX selects sare_test or sare_bench.
+
+cluster.name: sare
+node.name: es01
+network.host: 0.0.0.0
+discovery.type: single-node
+
+# Local development only: no TLS, no authentication.
+xpack.security.enabled: false
+xpack.ml.enabled: false
+
+bootstrap.memory_lock: true
+
+# TODO: tune for bulk import and the S7/S8 visibility scenarios, e.g.
+# indices.memory.index_buffer_size: 20%
+# thread_pool.write.queue_size: 1000
+# (refresh_interval and replica count are index settings: set them in the adapter.)

@@ -1,0 +1,202 @@
+# Shared database setup for SAR-E. Every database is a Compose profile, so
+# start only the one you are working on:
+#
+#   docker compose --profile postgres up -d
+#   docker compose --profile postgres --profile api up -d   # plus the REST API
+#
+# Every database gets the same CPU/RAM limits (DB_CPUS, DB_MEMORY in .env) so
+# benchmark results are comparable. Image versions are pinned on purpose:
+# change them only in a pull request and record the version with the results.
+# Ports are bound to 127.0.0.1 only. See docker/README.md for details.
+
+name: sar-e
+
+x-db-limits: &db-limits
+  cpus: ${DB_CPUS:-4}
+  mem_limit: ${DB_MEMORY:-8g}
+  memswap_limit: ${DB_MEMORY:-8g} # no swap: swapping would distort latencies
+  restart: unless-stopped
+
+services:
+  # --- A: PostgreSQL -------------------------------------------------------
+  postgres:
+    <<: *db-limits
+    image: postgres:17.5
+    profiles: [postgres]
+    shm_size: 1g
+    environment:
+      POSTGRES_USER: ${PG_USER:-sare}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-sare}
+      POSTGRES_DB: sare_bench
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./docker/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:${PG_PORT:-5432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d sare_bench"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # --- B: Cassandra (or ScyllaDB below; same port, run one at a time) -------
+  cassandra:
+    <<: *db-limits
+    image: cassandra:5.0.4
+    profiles: [cassandra]
+    environment:
+      CASSANDRA_CLUSTER_NAME: sare
+      CASSANDRA_DC: dc1
+      CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+      MAX_HEAP_SIZE: ${CASSANDRA_HEAP:-4G}
+      HEAP_NEWSIZE: 800M
+    volumes:
+      - cassandra-data:/var/lib/cassandra
+    ports: ["127.0.0.1:${CASSANDRA_PORT:-9042}:9042"]
+    ulimits: &nofile
+      nofile: { soft: 262144, hard: 262144 }
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 60s
+
+  # Creates the keyspaces once Cassandra is up, then exits.
+  cassandra-init:
+    image: cassandra:5.0.4
+    profiles: [cassandra]
+    depends_on:
+      cassandra: { condition: service_healthy }
+    volumes:
+      - ./docker/cassandra/init:/init:ro
+    entrypoint: ["cqlsh", "cassandra", "-f", "/init/01-keyspaces.cql"]
+    restart: "no"
+
+  scylla:
+    <<: *db-limits
+    image: scylladb/scylla:6.2.3
+    profiles: [scylla]
+    # Scylla must be told its limits explicitly; keep in sync with DB_CPUS/DB_MEMORY.
+    command: >-
+      --smp ${DB_CPUS:-4} --memory ${SCYLLA_MEMORY:-7G}
+      --overprovisioned 1 --developer-mode 1
+    volumes:
+      - scylla-data:/var/lib/scylla
+    ports: ["127.0.0.1:${CASSANDRA_PORT:-9042}:9042"]
+    healthcheck:
+      test: ["CMD-SHELL", "cqlsh -e 'describe keyspaces' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  scylla-init:
+    image: scylladb/scylla:6.2.3
+    profiles: [scylla]
+    depends_on:
+      scylla: { condition: service_healthy }
+    volumes:
+      - ./docker/cassandra/init:/init:ro
+    entrypoint: ["cqlsh", "scylla", "-f", "/init/01-keyspaces.cql"]
+    restart: "no"
+
+  # --- C: Elasticsearch (or OpenSearch below; same port, one at a time) -----
+  elasticsearch:
+    <<: *db-limits
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.4
+    profiles: [elasticsearch]
+    environment:
+      ES_JAVA_OPTS: -Xms${ES_HEAP:-4g} -Xmx${ES_HEAP:-4g}
+    volumes:
+      - elasticsearch-data:/usr/share/elasticsearch/data
+      - ./docker/elasticsearch/elasticsearch.yml:/usr/share/elasticsearch/config/elasticsearch.yml:ro
+    ports: ["127.0.0.1:${ES_PORT:-9200}:9200"]
+    ulimits:
+      <<: *nofile
+      memlock: { soft: -1, hard: -1 }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  opensearch:
+    <<: *db-limits
+    image: opensearchproject/opensearch:2.19.1
+    profiles: [opensearch]
+    environment:
+      OPENSEARCH_JAVA_OPTS: -Xms${ES_HEAP:-4g} -Xmx${ES_HEAP:-4g}
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+    volumes:
+      - opensearch-data:/usr/share/opensearch/data
+      - ./docker/opensearch/opensearch.yml:/usr/share/opensearch/config/opensearch.yml:ro
+    ports: ["127.0.0.1:${ES_PORT:-9200}:9200"]
+    ulimits:
+      <<: *nofile
+      memlock: { soft: -1, hard: -1 }
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' > /dev/null"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+
+  # --- D: ClickHouse (optional) ---------------------------------------------
+  clickhouse:
+    <<: *db-limits
+    image: clickhouse/clickhouse-server:25.3
+    profiles: [clickhouse]
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-sare}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-sare}
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./docker/clickhouse/config.d/sare.xml:/etc/clickhouse-server/config.d/sare.xml:ro
+      - ./docker/clickhouse/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${CLICKHOUSE_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${CLICKHOUSE_NATIVE_PORT:-9000}:9000"
+    ulimits: *nofile
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8123/ping > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # --- REST API (optional; you can also run it on the host with npm start) --
+  api:
+    build:
+      context: ./api
+      dockerfile: ../docker/api/Dockerfile
+    profiles: [api]
+    cpus: ${API_CPUS:-2}
+    mem_limit: ${API_MEMORY:-2g}
+    restart: on-failure # retries until the database accepts connections
+    environment:
+      ADAPTER: ${ADAPTER:-memory}
+      PORT: 3000
+      # Service names resolve inside the Compose network. Use the *_bench
+      # database for benchmarks; contract tests must use *_test.
+      PG_URL: postgres://${PG_USER:-sare}:${PG_PASSWORD:-sare}@postgres:5432/${DB_NAME:-sare_bench}
+      CASSANDRA_CONTACT_POINTS: ${CASSANDRA_HOST:-cassandra}
+      CASSANDRA_DATACENTER: ${CASSANDRA_DATACENTER:-dc1}
+      CASSANDRA_KEYSPACE: ${DB_NAME:-sare_bench}
+      ES_URL: http://${ES_HOST:-elasticsearch}:9200
+      ES_INDEX: ${DB_NAME:-sare_bench}
+      CLICKHOUSE_URL: http://${CLICKHOUSE_USER:-sare}:${CLICKHOUSE_PASSWORD:-sare}@clickhouse:8123/${DB_NAME:-sare_bench}
+    volumes:
+      - ./data:/data:ro
+    ports: ["127.0.0.1:${API_PORT:-3000}:3000"]
+
+volumes:
+  postgres-data:
+  cassandra-data:
+  scylla-data:
+  elasticsearch-data:
+  opensearch-data:
+  clickhouse-data:

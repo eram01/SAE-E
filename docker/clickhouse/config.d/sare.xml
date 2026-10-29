@@ -1,0 +1,19 @@
+<!--
+  ClickHouse server overrides for SAR-E. Owner: ClickHouse adapter (optional).
+  Merged on top of the image's config.xml. Tables are created by the adapter's
+  init() (see api/src/adapters/clickhouse.mjs).
+-->
+<clickhouse>
+    <listen_host>0.0.0.0</listen_host>
+
+    <logger>
+        <level>warning</level>
+        <console>1</console>
+    </logger>
+
+    <!-- Stay inside the container's DB_MEMORY limit. -->
+    <max_server_memory_usage_to_ram_ratio>0.8</max_server_memory_usage_to_ram_ratio>
+
+    <!-- TODO: tune for the benchmark, e.g. mark_cache_size, merge settings,
+         and whether the query cache is disabled for cold/warm runs. -->
+</clickhouse>
