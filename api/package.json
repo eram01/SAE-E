@@ -8,6 +8,11 @@
   "scripts": {
     "start": "node src/main.mjs",
     "import": "node src/import.mjs",
-    "test": "node --test test/api.test.mjs"
+    "test": "node --test test/api.test.mjs",
+    "test:postgres": "node test/postgres.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.23.1",
+    "pg-copy-streams": "^7.0.0"
   }
 }

@@ -84,9 +84,10 @@ Import inside it with
 
 Each database owner fills in their part when implementing the adapter:
 
-- **PostgreSQL:** tune `postgresql.conf`; if the `pg_roaringbitmap` variant
-  is measured, add `docker/postgres/Dockerfile` that installs the extension
-  and switch the service from `image:` to `build:`.
+- **PostgreSQL:** done, see [`postgres/README.md`](postgres/README.md)
+  (`npm run test:postgres` resets `sare_test` itself). If the
+  `pg_roaringbitmap` variant is measured, add `docker/postgres/Dockerfile`
+  that installs the extension and switch the service from `image:` to `build:`.
 - **Cassandra / Scylla:** decide whether `cassandra.yaml` needs overrides
   (e.g. `batch_size_fail_threshold`, compaction); if so, mount a full file
   into `/etc/cassandra/`. Note Scylla's default datacenter name.
