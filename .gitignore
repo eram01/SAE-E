@@ -2,3 +2,4 @@
 !/data/.gitkeep
 /.idea/
 /.env
+/api/node_modules/

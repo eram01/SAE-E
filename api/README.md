@@ -58,12 +58,13 @@ curl "localhost:3000/users/u00000001/documents?limit=100&after=4711"
 The contract is documented in [`src/adapters/index.mjs`](src/adapters/index.mjs);
 each stub's header suggests a starting schema. To implement one:
 
-1. `npm install <driver>` in `api/`.
+1. `npm install <driver>` in `api/` and import it inside `init()` (`await import(...)`),
+   so the other adapters and the memory tests still run without that driver.
 2. Replace `createStubAdapter(...)` with an object implementing every method
    (or pass the finished methods as the second argument of `createStubAdapter`
    to keep the rest returning 501 while you work).
 3. Use `readDataset()` and `batches()` from `src/dataset.mjs` for bulk import.
-4. Start the database (Docker) with an empty test schema and run
+4. Start the database ([`docker/`](../docker/README.md)) with an empty test schema and run
    `ADAPTER=<name> npm test`. The test imports a small generated dataset,
    compares every search with a brute-force answer, and modifies ACLs, so never
    point it at the benchmark database.
