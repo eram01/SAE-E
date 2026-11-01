@@ -9,5 +9,8 @@
     "start": "node src/main.mjs",
     "import": "node src/import.mjs",
     "test": "node --test test/api.test.mjs"
+  },
+  "dependencies": {
+    "cassandra-driver": "^4.10.0"
   }
 }
