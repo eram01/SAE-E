@@ -8,8 +8,9 @@
   "scripts": {
     "start": "node src/main.mjs",
     "import": "node src/import.mjs",
-    "test": "node --test test/api.test.mjs",
-    "test:postgres": "node test/postgres.mjs"
+    "test": "node --test test/api.test.mjs test/benchmark.test.mjs",
+    "test:postgres": "node test/postgres.mjs",
+    "bench:postgres": "node bench/postgres.mjs"
   },
   "dependencies": {
     "pg": "^8.23.1",

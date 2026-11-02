@@ -107,6 +107,50 @@ three datasets in parallel with `COPY ... FROM STDIN`, then builds the
 indexes in parallel and runs `VACUUM (ANALYZE)`. The VACUUM sets the
 visibility map, so searches are index-only scans without heap fetches.
 
+## Repeatable benchmark runner
+
+Generate the shared 1M dataset once from the repository root, then run the
+benchmark from `api/`:
+
+```sh
+node script/generator.mjs --documents 1000000 --users 10000 --groups 1000 --seed 42 --out data/benchmark-1m
+cd api
+npm run bench:postgres -- --runs 3 --samples 30 --warmup 5
+```
+
+The runner imports the same data into isolated `bench_read` and
+`bench_fanout_write` schemas in `sare_bench`, then compares both adapters. It
+does not touch the `public` schema or `sare_test`. The first run requires those
+benchmark schemas to be empty. To deliberately replace data from a previous
+benchmark run, use `--reset`; it resets only the two named benchmark schemas:
+
+```sh
+npm run bench:postgres -- --reset --runs 3 --samples 30 --warmup 5
+```
+
+The runner leaves both benchmark schemas in place. It writes a timestamped
+`results.json` and a copy of the exact dataset `manifest.json` under
+`results/postgres/benchmark-1m/`. The result records the generator source hash,
+Git revision, host information, PostgreSQL version/settings, import time,
+per-table and total schema storage, and measurements for each adapter.
+
+Read scenarios run sequentially with warmup requests followed by measured
+requests. Results include API `Server-Timing` p50/p95/p99, min/mean/max, client
+wall-time percentiles, and sequential request throughput. Scenarios include
+S1–S8 from this note: typical and heavy users, an empty user, deep paging,
+org-wide and largest regular group searches, adding/removing a small-group
+grant, and changing three group memberships. S3 temporarily puts the generated
+empty user in only the org-wide group and restores its original memberships.
+Write scenarios verify that access changes appear in searches and then
+disappear after revocation.
+
+This runner reports warm-cache application/API measurements. It does not yet
+measure cold-cache performance, concurrent clients, sustained ingest, metadata
+read/update, or database-only query time. The result file lists these omissions;
+do not compare the warm sequential results as if they covered those scenarios.
+Use the same machine, Compose resource limits, dataset manifest, and generator
+revision when comparing other databases.
+
 ## First measurements (benchmark-1m)
 
 Laptop, Windows 11 + Docker Desktop, PostgreSQL 17.5 with the committed
@@ -211,6 +255,38 @@ variants. Both variants are already in the low milliseconds at 1 M documents.
 Whether the difference matters depends on how they scale at 10 M and 100 M,
 and on how often ACLs and memberships change (mentor question 3).
 
+### Project benchmark run (2026-11-02, plugged in)
+
+This is the project team's run from the repeatable benchmark script, recorded
+separately from the earlier manual measurements above. It used generator v2,
+seed 42, three warm-cache runs, 30 measured requests per read scenario per run,
+five warmup requests, and five write samples per operation. The laptop was
+connected to power. Full measurements and the exact dataset manifest are in
+[`results.json`](../../results/postgres/benchmark-1m/run-2026-11-02T10-44-49-552Z/results.json)
+and the adjacent `manifest.json`.
+
+| Metric | Fan-out on read | Hybrid fan-out on write |
+| --- | ---: | ---: |
+| Import | 122.6 s | 412.1 s |
+| Storage | 1.24 GB | 3.41 GB |
+| S1 typical user, first page (p50 / p95) | 3.09 / 4.08 ms | 3.09 / 4.26 ms |
+| S2 heavy user, first page (p50 / p95) | 4.63 / 5.33 ms | 3.34 / 3.94 ms |
+| S3 org-wide-only user (p50 / p95) | 2.88 / 3.53 ms | 2.79 / 3.54 ms |
+| S4 empty user (p50 / p95) | 1.85 / 2.34 ms | 1.90 / 2.33 ms |
+| S5 heavy user, `after=900000` (p50 / p95) | 4.53 / 5.34 ms | 3.36 / 3.90 ms |
+| S6 org-wide group (p50 / p95) | 2.71 / 3.26 ms | 2.55 / 3.16 ms |
+| S6 largest regular group (p50 / p95) | 2.60 / 3.25 ms | 2.67 / 3.05 ms |
+| S7 grant add / remove (p50) | 3.61 / 3.09 ms | 10.86 / 10.94 ms |
+| S8 three memberships add / remove (p50) | 7.05 / 6.54 ms | 21.32 / 52.11 ms |
+
+In this run, hybrid fan-out reduced heavy-user search p50 by about 28%, while
+storage was 2.75× larger and import 3.36× slower. Membership changes were also
+slower with hybrid fan-out because they update the derived per-user index.
+Treat these as directional results from a single-client, warm-cache run on a
+Windows laptop and one PostgreSQL container; they do not establish performance
+at 1.4 B documents or under concurrent load. The separate earlier notebook/manual
+measurements above are not combined with this run.
+
 ## Pros and cons
 
 Measured means the laptop runs on benchmark-1m described above. These are
@@ -263,8 +339,8 @@ it, so the 10 M and 100 M runs must replace it.
 - Imports and searches on 10 M and 100 M documents, so no scaling claim is
   backed by data yet.
 - Concurrent searches (S10), sustained ingest (S9) and metadata read/update (S11).
-- Cold cache, and p95/p99 latency from the benchmark harness.
-- S3 as a separate scenario (a user dominated by the org-wide group).
+- Cold-cache runs and database-only query time.
+- More write samples; the current five samples make write p95 equal the maximum.
 - Real client figures: the skew comes from generator assumptions, and the
   hybrid variant's benefit depends directly on them.
 
