@@ -231,7 +231,7 @@ than final values.
 | Pros | Cons |
 | --- | --- |
 | Simplest model: one row per grant, no derived data to keep in sync | Search work grows with the number of a user's groups: 32 sources for the heavy user, which is the slower search here (2.2 ms vs 1.1 ms) |
-| Smallest storage (1.2 GB) and fastest import (87 s) | Every search has to resolve the user's memberships first |
+| Smallest storage (1.2 GB) and fastest import (87 s) | |
 | Fastest writes: a membership change only touches `memberships`, however many documents the groups grant | |
 | Group size does not affect page cost, thanks to the per-source `LIMIT`: the org-wide group needs at most `limit` index entries | |
 
