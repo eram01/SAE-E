@@ -92,7 +92,7 @@ The obvious `WHERE principal_key = ANY($keys) ORDER BY did LIMIT n` must read
 **every** grant of every key before sorting. For the org-wide group that is
 ~28 M rows at 1.4 B documents. The `LATERAL ... LIMIT` form reads at most
 `limit` index entries per key, so a page costs `O(keys × limit)` regardless
-of group size: about 3,100 entries for a heavy user with 31 keys. Deep paging
+of group size: about 3,200 entries for a heavy user with 32 keys (31 groups + the user). Deep paging
 (S5) has the same cost because `after` is a key-range condition. Each lateral
 probe touches exactly one partition (runtime pruning).
 
@@ -123,16 +123,19 @@ time in `pg_stat_statements`.
 | Scenario | Request | API p50 | API min |
 | --- | --- | ---: | ---: |
 | S1 | typical user `u00005005`, first 100 | 5.6 ms | 2.5 ms |
-| S2 | heavy user `u00000001` (31 keys), first 100 | 8.3 ms | 4.0 ms |
+| S2 | heavy user `u00000001` (32 keys), first 100 | 8.3 ms | 4.0 ms |
 | S4 | empty user `u00010000` | 4.5 ms | 2.1 ms |
 | S5 | heavy user, `after=900000` | 8.4 ms | 4.3 ms |
 | S6 | org-wide group `g00000001` | 6.6 ms | 2.7 ms |
 | S6 | largest regular group `g00000002` | 6.4 ms | 2.3 ms |
 
 The database executes the user searches in 0.5–1.6 ms on average and the
-group search in 1.0 ms, with zero planning time. Most of the API time and
-almost all of the variance come from outside PostgreSQL. Run the real
-benchmark on Linux or on the benchmark machine, and report percentiles.
+group search in 1.0 ms, with zero planning time (means over all users in the
+run; the heavy user alone takes about 2.2 ms, see the comparison below). The
+rest of the API time is spent outside query execution: driver, JSON parsing
+and the Docker Desktop network hop. That split was not measured separately.
+Run the real benchmark on Linux or on the benchmark machine, and report
+percentiles.
 
 ## Variant 2: hybrid fan-out on write (`postgres-fanout-write`)
 
@@ -161,9 +164,9 @@ Rows per maximum group size (`PG_FANOUT_MAX_MEMBERS`):
 
 **Search** reads at most `limit` DIDs from `user_documents` (one range scan)
 plus `limit` from each large group of the user, and merges them as in
-variant 1. The heavy user `u00000001` drops from 31 sources to 12 (11 large
-groups). The typical user `u00005005` drops from 4 to 2, but one of them is
-the org-wide group.
+variant 1. The heavy user `u00000001` drops from 32 sources to 16 (15 large
+groups). The typical user `u00005005` stays at 4 sources: all 3 of its groups
+are large, so `user_documents` only replaces the direct-grant lookup.
 
 **Writes** keep `user_documents` exact without reference counts:
 
@@ -202,15 +205,74 @@ times are the API's `Server-Timing` over 5 runs.
 | S8 remove those 3 groups | 9–21 ms | 68–97 ms |
 
 Precomputing halves the heavy-user search but costs 2.7× the storage, 1.6×
-the import time and several times slower writes. Both variants are already
-in the low milliseconds at 1 M documents. Whether the difference matters
-depends on how they scale at 10 M and 100 M, and on how often ACLs and
-memberships change (mentor question 3).
+the import time and roughly 2–7× slower writes in the cases above. The S1
+difference is probably noise, because that user has 4 sources in both
+variants. Both variants are already in the low milliseconds at 1 M documents.
+Whether the difference matters depends on how they scale at 10 M and 100 M,
+and on how often ACLs and memberships change (mentor question 3).
+
+## Pros and cons
+
+Measured means the laptop runs on benchmark-1m described above. These are
+single-client runs, not the final benchmark, so they show direction rather
+than final values.
+
+### PostgreSQL in general
+
+| Pros | Cons |
+| --- | --- |
+| Transactions: a grant or membership change is visible to the next search (checked by the contract tests in both variants; the delay was not timed as S7/S8) | One server: hash partitions organise data on that server but do not spread it across machines, so 1.4 B documents must fit on one node or need an extra sharding layer (not tested) |
+| One conventional database: SQL, mature tooling, no extra service in the tested setup | Fast pages depend on one access pattern, ordering by DID; sorting or filtering by metadata needs a different plan and more indexes (not implemented) |
+| Bulk load is simple: `COPY`, then indexes, then `VACUUM (ANALYZE)` (1 M documents in 58–87 s) | Needs tuning that is easy to miss: without prepared statements ~2 ms went to planning across 16 partitions; without `VACUUM`, index-only scans did heap fetches |
+| `jsonb` keeps all 63 `DOCMETA` columns without schema work and makes partial updates one statement | `jsonb` stores the field names in every row: `documents` takes 798 MB per 1 M documents, including its primary key. A typed table was not measured for comparison |
+
+### Variant 1: fan-out on read (`postgres`)
+
+| Pros | Cons |
+| --- | --- |
+| Simplest model: one row per grant, no derived data to keep in sync | Search work grows with the number of a user's groups: 32 sources for the heavy user, which is the slower search here (2.2 ms vs 1.1 ms) |
+| Smallest storage (1.2 GB) and fastest import (87 s) | Every search has to resolve the user's memberships first |
+| Fastest writes: a membership change only touches `memberships`, however many documents the groups grant | |
+| Group size does not affect page cost, thanks to the per-source `LIMIT`: the org-wide group needs at most `limit` index entries | |
+
+### Variant 2: hybrid fan-out on write (`postgres-fanout-write`)
+
+| Pros | Cons |
+| --- | --- |
+| About 2× faster search for the heavy user (S2 and S5), who has half as many sources | No clear gain for the typical user, whose groups are all large in this dataset |
+| `PG_FANOUT_MAX_MEMBERS` trades storage against search work without changing the code | 2.7× the storage (3.25 GB) and 1.6× the import time (142 s) |
+| Large groups stay on read, which avoids the row explosion of a full fan-out (896 M rows at 1 M documents) | Slower writes; removing 3 small groups from a user is the worst case measured (68–97 ms vs 9–21 ms) |
+| | More code and more ways to be wrong: removals must check for other access paths, so it needed its own contract test |
+| | The list of precomputed groups is fixed at import and can go stale as groups grow; results stay correct, but cost can drift |
+
+### Preliminary view
+
+Variant 1 is the better default so far. It is simpler and smaller, and it is
+already in the low milliseconds at 1 M documents, while variant 2 helps mainly
+the heavy user. Variant 2 becomes more attractive if the client's data has many
+users in many small groups and ACLs rarely change. This is not a final
+recommendation; it depends on the open items below.
+
+Rough linear scaling of the storage measured at 1 M documents gives about
+1.7 TB for variant 1 and 4.6 TB for variant 2 at 1.4 B documents. This is only
+an estimate: index depth, user counts and the threshold's effect will change
+it, so the 10 M and 100 M runs must replace it.
+
+### Not measured yet
+
+- Imports and searches on 10 M and 100 M documents, so no scaling claim is
+  backed by data yet.
+- Concurrent searches (S10), sustained ingest (S9) and metadata read/update (S11).
+- Cold cache, and p95/p99 latency from the benchmark harness.
+- S3 as a separate scenario (a user dominated by the org-wide group).
+- Real client figures: the skew comes from generator assumptions, and the
+  hybrid variant's benefit depends directly on them.
 
 ## Known limits and next variants
 
-- Revocation and membership changes are immediate (S7, S8): a grant is one
-  row, and memberships are resolved on every query.
+- Revocation and membership changes are immediate in both variants (S7, S8):
+  variant 1 resolves grants and memberships on every query, and variant 2
+  updates `user_documents` in the same transaction as the change.
 - A user with very many groups multiplies the per-key probes. The hybrid
   variant removes the small groups from that count, but not the large ones.
 - `pg_roaringbitmap` per principal is the third candidate variant; it needs a
