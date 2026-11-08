@@ -1,36 +1,68 @@
 /**
- * Cassandra / ScyllaDB adapter.
- * Uses Read-Time Fan-out and Bucketing for ACL processing.
+ * Cassandra / ScyllaDB adapter: wide-column store. Owner: TBD.
+ * Driver: `npm install cassandra-driver`. Config: CASSANDRA_CONTACT_POINTS,
+ * CASSANDRA_DATACENTER, CASSANDRA_KEYSPACE.
+ *
+ * Suggested starting tables (one table per query):
+ *   documents_by_id ((did), ...metadata)
+ *   acl_by_document ((did), principal_type, principal_id)
+ *   documents_by_principal ((principal_key, bucket), did, <summary columns>)
+ *     -- clustering by did ASC; bucket = did / BUCKET_SIZE caps partition size
+ *   groups_by_user ((user_id), group_id)
+ *
+ * User search: query each of the user's principals bucket by bucket and
+ * merge-sort the streams by did, deduplicating, until the page is full.
+ * Hot groups (org-wide) are the main risk; measure partition sizes.
  */
 import cassandra from 'cassandra-driver';
 import { readDataset, batches } from '../dataset.mjs';
 import { notFound, conflict } from '../errors.mjs';
 
-const BUCKET_SIZE = 10000;
+const BUCKET_SIZE = 1000000;  //Num of documents in one bucket
+const NAME = 'CASSANDRA ADAPTER'
 
+/**
+ * Funciton for an ID extraction and getting a bucket
+ */
 function getBucket(did) {
-    const numericDid = parseInt(did, 10) || 0;
+    const numericDid = parseInt(did, 10) || 0; // DID is a number, if there is a prefix, we need to parse it
     return Math.floor(numericDid / BUCKET_SIZE);
 }
 
+/**
+ * Cassandra adapter construction
+ */
 export function createCassandraAdapter(config = process.env) {
     const contactPoints = (config.CASSANDRA_CONTACT_POINTS || 'localhost').split(',');
     const localDataCenter = config.CASSANDRA_DATACENTER || 'dc1';
-    const keyspace = config.CASSANDRA_KEYSPACE || 'sare_test';
+    const keyspace = config.CASSANDRA_KEYSPACE || 'sare_bench';
+    console.log(`CASSANDRA_KEYSPACE - ${keyspace}`);
+
 
     const client = new cassandra.Client({
         contactPoints,
         localDataCenter,
         keyspace,
         protocolOptions: { port: 9042 },
-        queryOptions: { consistency: cassandra.types.consistencies.localQuorum }
+        queryOptions: { consistency: cassandra.types.consistencies.localQuorum },
+        socketOptions: { 
+            readTimeout: 60000 // Prodlouží timeout na 60 vteřin (výchozí je 12s)
+        },
+        pooling: {
+            coreConnectionsPerHost: {
+                [cassandra.types.distance.local]: 8
+            }
+        }
     });
 
     return {
+
+        /**
+         * Connection to the database and schema creation
+         */
         async init() {
             await client.connect();
 
-            // Původní čistá struktura bez přidaných sloupců
             const schemaQueries = [
                 `CREATE TABLE IF NOT EXISTS documents_by_id (
                     did text PRIMARY KEY,
@@ -61,14 +93,16 @@ export function createCassandraAdapter(config = process.env) {
                 await client.execute(query);
             }
 
-            // Vyčištění tabulek, aby testy začínaly vždy s čistým štítem a nedocházelo ke 409 Conflict
-            try {
-                await client.execute('TRUNCATE documents_by_id');
-                await client.execute('TRUNCATE acl_by_document');
-                await client.execute('TRUNCATE documents_by_principal');
-                await client.execute('TRUNCATE groups_by_user');
-            } catch (err) {
-                // Pokud tabulky ještě nebyly plně připraveny, ignorujeme
+            if (process.env.CASSANDRA_RESET === '1') {
+                try {
+                    await client.execute('TRUNCATE documents_by_id');
+                    await client.execute('TRUNCATE acl_by_document');
+                    await client.execute('TRUNCATE documents_by_principal');
+                    await client.execute('TRUNCATE groups_by_user');
+                    console.log('Cassandra tables truncated successfully.');
+                } catch (err) {
+                    // If tables are not ready yet, ignoring...
+                }
             }
         },
 
@@ -76,8 +110,11 @@ export function createCassandraAdapter(config = process.env) {
             await client.shutdown();
         },
 
+        /**
+         * Importing data
+         */
         async importDataset(directory) {
-            console.log(`Začíná import datasetu z: ${directory}`);
+            console.log(`Dataset import begins from: ${directory}`);
             
             const executeConcurrent = async (queries) => {
                 const CHUNK_SIZE = 50; 
@@ -126,6 +163,9 @@ export function createCassandraAdapter(config = process.env) {
             }
         },
 
+        /**
+         * Get document by DID
+         */
         async getDocument(did) {
             const query = 'SELECT metadata FROM documents_by_id WHERE did = ?';
             const result = await client.execute(query, [did], { prepare: true });
@@ -133,6 +173,9 @@ export function createCassandraAdapter(config = process.env) {
             return JSON.parse(result.rows[0].metadata);
         },
 
+        /**
+         * Create a new document
+         */
         async createDocument(document, grants) {
             const did = document.DID;
             const existing = await this.getDocument(did);
@@ -148,7 +191,7 @@ export function createCassandraAdapter(config = process.env) {
                 }
             ];
 
-            // Ošetření undefined stavu, pokud test/uživatel nepošle žádné acl
+            // Undefinned state - if there is no ACL provided
             for (const grant of grants || []) {
                 queries.push({
                     query: 'INSERT INTO acl_by_document (did, principal_type, principal_id, permission) VALUES (?, ?, ?, ?)',
@@ -169,6 +212,9 @@ export function createCassandraAdapter(config = process.env) {
             return document;
         },
 
+        /**
+         * Update document
+         */
         async updateDocument(did, changes) {
             const existing = await this.getDocument(did);
             if (!existing) return null;
@@ -201,6 +247,10 @@ export function createCassandraAdapter(config = process.env) {
             return updated;
         },
 
+        /**
+         * Return ACL from document (by DID).
+         * return null if document is not found
+         */
         async getAcl(did) {
             const doc = await this.getDocument(did);
             if (!doc) return null;
@@ -214,6 +264,9 @@ export function createCassandraAdapter(config = process.env) {
             }));
         },
 
+        /**
+         * Add grants to the document
+         */
         async addGrant(did, grant) {
             const doc = await this.getDocument(did);
             if (!doc) return false;
@@ -239,6 +292,9 @@ export function createCassandraAdapter(config = process.env) {
             return true;
         },
 
+        /**
+         * Removes grant from the document
+         */
         async removeGrant(did, type, principalId) {
              const doc = await this.getDocument(did);
              if (!doc) return false;
@@ -267,16 +323,23 @@ export function createCassandraAdapter(config = process.env) {
              return true;
         },
 
+        /**
+         * Get memberships by userID
+         */
         async getMemberships(userId) {
             const query = 'SELECT group_id FROM groups_by_user WHERE user_id = ?';
             const result = await client.execute(query, [userId], { prepare: true });
             return result.rows.map(r => r.group_id);
         },
 
+        /**
+         * Set memberships
+         */
         async setMemberships(userId, groupIds) {
             const existing = await this.getMemberships(userId);
             let queries = [];
 
+            // deletion of existing memberships
             for (const oldGrp of existing) {
                  queries.push({
                      query: 'DELETE FROM groups_by_user WHERE user_id = ? AND group_id = ?',
@@ -296,17 +359,27 @@ export function createCassandraAdapter(config = process.env) {
             }
         },
 
+        /**
+         * Find documents for user by userID
+         */
         async findDocumentsForUser(userId, page) {
             const groups = await this.getMemberships(userId);
             const principals = [`user:${userId}`, ...groups.map(g => `group:${g}`)];
             return await this._mergeSortPrincipals(principals, page);
         },
 
+        /**
+         * Find documents for groups by groupID
+         */
         async findDocumentsForGroup(groupId, page) {
             const principals = [`group:${groupId}`];
             return await this._mergeSortPrincipals(principals, page);
         },
 
+        /**
+         * Internal method for asynchronous merge-sorting of streams from different principals.
+         * Takes into account paging, deduplication, and projection (fields).
+         */
         async _mergeSortPrincipals(principals, page) {
             const limit = page.limit || 100;
             const after = page.after || null;
@@ -319,6 +392,7 @@ export function createCassandraAdapter(config = process.env) {
             }
 
             let resultsMap = new Map();
+            // start from an actual bucket
             const startBucket = after ? getBucket(after) : 0;
             const afterNum = after ? parseInt(after, 10) : 0;
             let currentBucket = startBucket;
@@ -326,9 +400,10 @@ export function createCassandraAdapter(config = process.env) {
             const maxBucketsToScan = 100; 
             let bucketsScanned = 0;
 
+            // listing buckets
             while (resultsMap.size < limit && bucketsScanned < maxBucketsToScan) {
                 const promises = principals.map(pKey => {
-                    // Odstraněno databázové filtrování 'AND did > ?', stáhneme všechny záznamy z bucketu
+                    // Removed database filtering 'AND did > ?', we will download all records from the bucket
                     const query = 'SELECT did, metadata FROM documents_by_principal WHERE principal_key = ? AND bucket = ?';
                     return client.execute(query, [pKey, currentBucket], { prepare: true });
                 });
@@ -340,7 +415,6 @@ export function createCassandraAdapter(config = process.env) {
                     for (const row of res.rows) {
                          const rowDidNum = parseInt(row.did, 10);
                          
-                         // Filtrace na straně aplikace (řeší problém lexikografického porovnávání řetězců v DB)
                          if (after && currentBucket === startBucket && rowDidNum <= afterNum) {
                              continue; 
                          }

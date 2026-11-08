@@ -18,6 +18,10 @@ ADAPTER=postgres npm run import -- ../data/benchmark-1m
 On Windows PowerShell set variables first, e.g. `$env:ADAPTER = 'postgres'`.
 `PORT` defaults to 3000.
 
+## Environment
+
+CASSANDRA_RESET - (Cassandra adapter only). Set to 1 to drop and recreate table data on adapter initialization. DANGER: Use only for data import (`src/import.mjs`) or tests. Do not use when starting the API server, as it will truncate all data.
+
 ## Endpoints
 
 | Method | Path | Purpose |
@@ -50,7 +54,7 @@ curl "localhost:3000/users/u00000001/documents?limit=100&after=4711"
 | File | Database | Status |
 | --- | --- | --- |
 | `src/adapters/memory.mjs` | In-memory reference | Done; defines correct results |
-| `src/adapters/postgres.mjs` | PostgreSQL | Stub (501) |
+| `src/adapters/postgres.mjs` | PostgreSQL | **Done** |
 | `src/adapters/cassandra.mjs` | Cassandra / ScyllaDB | Stub (501) |
 | `src/adapters/elasticsearch.mjs` | Elasticsearch / OpenSearch | Stub (501) |
 | `src/adapters/clickhouse.mjs` | ClickHouse | Stub (501), optional |
@@ -65,7 +69,7 @@ each stub's header suggests a starting schema. To implement one:
    to keep the rest returning 501 while you work).
 3. Use `readDataset()` and `batches()` from `src/dataset.mjs` for bulk import.
 4. Start the database ([`docker/`](../docker/README.md)) with an empty test schema and run
-   `ADAPTER=<name> npm test`. The test imports a small generated dataset,
+   `CASSANDRA_RESET=1 ADAPTER=<name> npm test`. The test imports a small generated dataset,
    compares every search with a brute-force answer, and modifies ACLs, so never
    point it at the benchmark database.
 

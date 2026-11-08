@@ -11,6 +11,7 @@ if (!directory) {
 
 const manifest = await readManifest(directory);
 const adapter = await createAdapter(process.env.ADAPTER ?? 'memory');
+console.log(`adapter: ${adapter.name}`)
 const started = performance.now();
 try {
   await adapter.importDataset(directory);
