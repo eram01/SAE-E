@@ -39,6 +39,7 @@ npm run bench:compare -- ../results/postgres ../results/cassandra
 | `--cold-runs` | 1 | Database container restarts for cold searches; 0 turns them off |
 | `--concurrency`, `--duration` | `10,50,100`, 10 | S10 client counts and seconds per level |
 | `--ingest-seconds` | 10 | S9 duration |
+| `--api-workers` | 4 | API processes (`API_WORKERS`); the memory adapter always uses 1 |
 
 The root `.env` is loaded, so `PG_PORT` and similar settings apply. A full
 run of one adapter takes roughly 2–3 minutes plus the import.
@@ -54,6 +55,14 @@ run of one adapter takes roughly 2–3 minutes plus the import.
 | S9 | Sustained ingest: one writer creating documents with an ACL for the given time |
 | S10 | 1, …, N clients searching S1/S2/S4–S6 in a loop, without and with S9 running |
 | S11 | Read a document and update one metadata field by DID |
+
+One Node.js process handles at most one CPU core. In a first PostgreSQL run
+with a single process, S10 reached about 430 searches/s at any client count.
+The API process was at 99 % of a core and PostgreSQL at about 50 % of one of
+its 4, so that run measured Node.js, not the database. The runner therefore
+starts the API with `--api-workers` processes (default 4). Use the same number
+for every database, and check whether the API or the database is the
+bottleneck before drawing conclusions from S10.
 
 The **visible after** times poll search until it reflects the change, so a
 search index with a refresh interval shows its real delay, not an error.

@@ -1,6 +1,6 @@
 // Starts the REST API as a child process and times requests against it.
 // Every measurement goes through the API, so all adapters are measured the same way.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { summarizeLatencies } from './metrics.mjs';
@@ -48,8 +48,10 @@ export async function startApi(apiDir, env, timeoutMs = 600000) {
   throw new Error(`API did not become healthy:\n${logs}`);
 }
 
+// On Windows a signal ends only the primary process, so the worker tree is killed explicitly.
 export async function stopApi(api) {
-  api.child.kill('SIGTERM');
+  if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(api.child.pid), '/T', '/F'], { stdio: 'ignore' });
+  else api.child.kill('SIGTERM');
   const result = await Promise.race([api.exited, delay(5000).then(() => null)]);
   if (!result) {
     api.child.kill('SIGKILL');

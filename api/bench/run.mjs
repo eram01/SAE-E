@@ -33,6 +33,7 @@ const defaults = {
   concurrency: '10,50,100',
   duration: 10,
   'ingest-seconds': 10,
+  'api-workers': 4,
 };
 const flags = ['reset', 'skip-import'];
 
@@ -46,7 +47,8 @@ const usage = `Usage: npm run bench -- --adapter <name>[,<name>...] [options]
   --write-samples 20     samples per operation in S7, S8, S11
   --cold-runs 1          restarts of the database container for cold reads (0 = off)
   --concurrency 10,50,100 --duration 10   S10 client counts and seconds per level
-  --ingest-seconds 10    S9 duration`;
+  --ingest-seconds 10    S9 duration
+  --api-workers 4        API processes (one Node.js process saturates at one core)`;
 
 function optionsFrom(args) {
   const options = { ...defaults, reset: false, 'skip-import': false };
@@ -70,7 +72,7 @@ function optionsFrom(args) {
   options.adapters = options.adapter.split(',').filter(Boolean);
   options.levels = options.concurrency.split(',').map(Number);
   if (options.levels.some(level => !Number.isInteger(level) || level < 1)) throw new Error('--concurrency must list positive integers');
-  for (const key of ['runs', 'samples', 'write-samples']) {
+  for (const key of ['runs', 'samples', 'write-samples', 'api-workers']) {
     if (options[key] < 1) throw new Error(`--${key} must be at least 1`);
   }
   return options;
@@ -98,10 +100,14 @@ function run(args, cwd = repoDir, env = process.env) {
   return spawnSync(args[0], args.slice(1), { cwd, env, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 });
 }
 
+// The memory adapter keeps its data inside one process, so it always gets one.
+const apiWorkers = (hooks, options) => hooks.importInApi ? 1 : options['api-workers'];
+
 function baseEnv(adapter, hooks, options) {
   const env = {
     ...process.env,
     ADAPTER: adapter,
+    API_WORKERS: String(apiWorkers(hooks, options)),
     ...hooks.env(adapter, { namespace: hooks.namespace(adapter), reset: options.reset, dataset: options.dataset }),
   };
   for (const [key, value] of Object.entries(env)) if (value === undefined) delete env[key];
@@ -267,6 +273,7 @@ async function main() {
       runs: options.runs, samples: options.samples, warmup: options.warmup,
       write_samples: options['write-samples'], cold_runs: hooks.service ? options['cold-runs'] : 0,
       concurrency: options.levels, concurrency_seconds: options.duration, ingest_seconds: options['ingest-seconds'],
+      api_workers: apiWorkers(hooks, options),
       reset: options.reset, skip_import: options['skip-import'],
     },
     environment: {
