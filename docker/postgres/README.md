@@ -107,49 +107,29 @@ three datasets in parallel with `COPY ... FROM STDIN`, then builds the
 indexes in parallel and runs `VACUUM (ANALYZE)`. The VACUUM sets the
 visibility map, so searches are index-only scans without heap fetches.
 
-## Repeatable benchmark runner
+## Benchmark
 
-Generate the shared 1M dataset once from the repository root, then run the
-benchmark from `api/`:
+PostgreSQL uses the shared runner ([`api/bench/`](../../api/bench/README.md)),
+like every other database. Its hooks are in
+[`api/bench/databases/postgres.mjs`](../../api/bench/databases/postgres.mjs).
+Generate the shared dataset once from the repository root, then from `api/`:
 
 ```sh
 node script/generator.mjs --documents 1000000 --users 10000 --groups 1000 --seed 42 --out data/benchmark-1m
 cd api
-npm run bench:postgres -- --runs 3 --samples 30 --warmup 5
+npm run bench:postgres                 # both variants, default options
+npm run bench:postgres -- --reset      # replace data from an earlier run
+npm run bench:postgres -- --skip-import  # reuse the imported data
 ```
 
-The runner imports the same data into isolated `bench_read` and
-`bench_fanout_write` schemas in `sare_bench`, then compares both adapters. It
-does not touch the `public` schema or `sare_test`. The first run requires those
-benchmark schemas to be empty. To deliberately replace data from a previous
-benchmark run, use `--reset`; it resets only the two named benchmark schemas:
+`bench:postgres` is `npm run bench -- --adapter postgres,postgres-fanout-write`.
+Each variant is imported into its own schema in `sare_bench` (`bench_read`,
+`bench_fanout_write`). `public` and `sare_test` are never touched, and
+`--reset` only replaces those two schemas. The cold runs restart the
+`postgres` container. Results go to `results/postgres/<dataset>/`.
 
-```sh
-npm run bench:postgres -- --reset --runs 3 --samples 30 --warmup 5
-```
-
-The runner leaves both benchmark schemas in place. It writes a timestamped
-`results.json` and a copy of the exact dataset `manifest.json` under
-`results/postgres/benchmark-1m/`. The result records the generator source hash,
-Git revision, host information, PostgreSQL version/settings, import time,
-per-table and total schema storage, and measurements for each adapter.
-
-Read scenarios run sequentially with warmup requests followed by measured
-requests. Results include API `Server-Timing` p50/p95/p99, min/mean/max, client
-wall-time percentiles, and sequential request throughput. Scenarios include
-S1–S8 from this note: typical and heavy users, an empty user, deep paging,
-org-wide and largest regular group searches, adding/removing a small-group
-grant, and changing three group memberships. S3 temporarily puts the generated
-empty user in only the org-wide group and restores its original memberships.
-Write scenarios verify that access changes appear in searches and then
-disappear after revocation.
-
-This runner reports warm-cache application/API measurements. It does not yet
-measure cold-cache performance, concurrent clients, sustained ingest, metadata
-read/update, or database-only query time. The result file lists these omissions;
-do not compare the warm sequential results as if they covered those scenarios.
-Use the same machine, Compose resource limits, dataset manifest, and generator
-revision when comparing other databases.
+The run of 2026-11-02 below was made with the earlier PostgreSQL-only runner
+(`api/bench/postgres.mjs`, result schema 1), which the shared runner replaces.
 
 ## First measurements (benchmark-1m)
 
