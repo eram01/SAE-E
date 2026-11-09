@@ -24,9 +24,14 @@
  *   ReplacingMergeTree. A change or a new grant is an INSERT of a newer row; a
  *   revocation inserts a row with is_deleted = 1. Background merges drop old
  *   versions eventually; until then reads use FINAL, so a revocation is visible
- *   to the next search. version defaults to now64(9) on the server, and equal
- *   versions resolve to the last inserted row. The cost of FINAL is one thing to
- *   benchmark; importDataset ends with OPTIMIZE ... FINAL so runs start merged.
+ *   to the next search. The cost of FINAL is one thing to benchmark;
+ *   importDataset ends with OPTIMIZE ... FINAL so runs start merged.
+ * - Versions of changed rows are max(now64(9), newest version of the key + 1 ns),
+ *   computed by the server in the same INSERT. The clock alone is not enough: if
+ *   it steps back (it can under Docker Desktop / WSL 2), a re-added grant would
+ *   get an older version than its tombstone and stay hidden. Equal versions
+ *   resolve to the last inserted row. Two writers changing the same key at the
+ *   same moment can still compute the same version; the later insert then wins.
  * - acl_by_document is a second sort order of the same grants. A projection
  *   cannot replace it, because FINAL queries ignore projections. The
  *   materialized view copies every block inserted into acl_by_principal, so the
@@ -179,6 +184,24 @@ function checkColumns(document) {
   if (unknown.length) throw badRequest(`Unknown document field(s): ${unknown.join(', ')}`);
 }
 
+// Version for a new row of a key: later than every existing row of that key,
+// even if the server clock went back. max() of no rows is 1970-01-01.
+const nextVersion = (table, condition) =>
+  `greatest(now64(9), (SELECT max(version) FROM ${table} WHERE ${condition}) + toIntervalNanosecond(1))`;
+
+const insertGrantSql = `INSERT INTO acl_by_principal (principal_type, principal_id, did, version, is_deleted)
+  SELECT {type:String}, {id:String}, {did:UInt64},
+    ${nextVersion('acl_by_principal', 'principal_type = {type:String} AND principal_id = {id:String} AND did = {did:UInt64}')},
+    {deleted:UInt8}`;
+
+const insertMembershipsSql = `INSERT INTO memberships (user_id, group_id, version, is_deleted)
+  SELECT {user:String}, change.1, ${nextVersion('memberships', 'user_id = {user:String}')}, change.2
+  FROM (SELECT arrayJoin(arrayZip({groups:Array(String)}, {deleted:Array(UInt8)})) AS change)`;
+
+// Returned as UTC text, which JSONEachRow parses back exactly (nanoseconds included).
+const documentVersionSql = `SELECT concat(replaceOne(toString(v, 'UTC'), ' ', 'T'), 'Z') AS version
+  FROM (SELECT ${nextVersion('documents', 'DID = {did:UInt64}')} AS v)`;
+
 async function* mapRecords(records, map) {
   for await (const record of records) yield map(record);
 }
@@ -208,8 +231,12 @@ export function createClickhouseAdapter(config = {}) {
     }
   }
 
-  const grantRow = (did, type, principalId, deleted = 0) =>
-    ({ principal_type: type, principal_id: principalId, did, is_deleted: deleted });
+  // Rows for bulk loads of new documents, where no earlier version can exist.
+  const grantRow = (did, type, principalId) => ({ principal_type: type, principal_id: principalId, did });
+
+  // Grant changes on existing documents get a version after any earlier row.
+  const writeGrant = (did, type, principalId, deleted) =>
+    client.command({ query: insertGrantSql, query_params: { did, type, id: principalId, deleted } });
 
   async function findPage(principals, { limit, after, fields }) {
     if (after !== null && !storable(after)) return [];
@@ -291,7 +318,8 @@ export function createClickhouseAdapter(config = {}) {
       const current = await this.getDocument(did);
       if (!current) return null;
       const document = { ...current, ...changes, DID: did };
-      await insertDocument(document);
+      const [{ version }] = await select(documentVersionSql, { did });
+      await insertDocument({ ...document, version });
       return omitNulls(document);
     },
 
@@ -307,7 +335,7 @@ export function createClickhouseAdapter(config = {}) {
 
     async addGrant(did, grant) {
       if (!storable(did) || !await documentExists(did)) return false;
-      await insert('acl_by_principal', [grantRow(did, grant.principal_type, grant.principal_id)]);
+      await writeGrant(did, grant.principal_type, grant.principal_id, 0);
       return true;
     },
 
@@ -317,7 +345,7 @@ export function createClickhouseAdapter(config = {}) {
         WHERE did = {did:UInt64} AND principal_type = {type:String} AND principal_id = {id:String} LIMIT 1`,
       { did, type, id: principalId });
       if (!rows.length) return false;
-      await insert('acl_by_principal', [grantRow(did, type, principalId, 1)]);
+      await writeGrant(did, type, principalId, 1);
       return true;
     },
 
@@ -331,11 +359,17 @@ export function createClickhouseAdapter(config = {}) {
     async setMemberships(userId, groupIds) {
       const before = new Set(await this.getMemberships(userId));
       const after = new Set(groupIds);
-      const rows = [
-        ...[...before].filter(group => !after.has(group)).map(group_id => ({ user_id: userId, group_id, is_deleted: 1 })),
-        ...[...after].filter(group => !before.has(group)).map(group_id => ({ user_id: userId, group_id, is_deleted: 0 })),
-      ];
-      if (rows.length) await insert('memberships', rows);
+      const removed = [...before].filter(group => !after.has(group));
+      const added = [...after].filter(group => !before.has(group));
+      if (!removed.length && !added.length) return;
+      await client.command({
+        query: insertMembershipsSql,
+        query_params: {
+          user: userId,
+          groups: [...removed, ...added],
+          deleted: [...removed.map(() => 1), ...added.map(() => 0)],
+        },
+      });
     },
 
     async findDocumentsForUser(userId, page) {
