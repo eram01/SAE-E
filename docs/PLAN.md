@@ -46,6 +46,9 @@ Each person owns one database **and** one shared area. Fill in names.
 
 ## Benchmark methodology
 
+All databases use the shared runner in [`api/bench/`](../api/bench/README.md),
+which implements the rules and scenarios below.
+
 - Same machine and the same CPU/RAM limits for every database; record hardware.
 - Same datasets: the commands in [`script/README.md`](../script/README.md) at a
   fixed generator commit; keep `manifest.json` with results.
