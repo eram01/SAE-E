@@ -34,6 +34,7 @@ const defaults = {
   duration: 10,
   'ingest-seconds': 10,
   'api-workers': 4,
+  'client-threads': 4,
 };
 const flags = ['reset', 'skip-import'];
 
@@ -48,7 +49,8 @@ const usage = `Usage: npm run bench -- --adapter <name>[,<name>...] [options]
   --cold-runs 1          restarts of the database container for cold reads (0 = off)
   --concurrency 10,50,100 --duration 10   S10 client counts and seconds per level
   --ingest-seconds 10    S9 duration
-  --api-workers 4        API processes (one Node.js process saturates at one core)`;
+  --api-workers 4        API processes (one Node.js process saturates at one core)
+  --client-threads 4     threads generating the S10 search load`;
 
 function optionsFrom(args) {
   const options = { ...defaults, reset: false, 'skip-import': false };
@@ -72,7 +74,7 @@ function optionsFrom(args) {
   options.adapters = options.adapter.split(',').filter(Boolean);
   options.levels = options.concurrency.split(',').map(Number);
   if (options.levels.some(level => !Number.isInteger(level) || level < 1)) throw new Error('--concurrency must list positive integers');
-  for (const key of ['runs', 'samples', 'write-samples', 'api-workers']) {
+  for (const key of ['runs', 'samples', 'write-samples', 'api-workers', 'client-threads']) {
     if (options[key] < 1) throw new Error(`--${key} must be at least 1`);
   }
   return options;
@@ -187,7 +189,7 @@ async function benchmarkAdapter(adapter, hooks, manifest, options) {
       membership_changes: await measureMembershipChanges(api, manifest, options['write-samples']),
       metadata: await measureMetadata(api, manifest, options['write-samples']),
       ingest: await measureIngest(api, options['ingest-seconds']),
-      concurrency: await measureConcurrency(api, manifest, options.levels, options.duration),
+      concurrency: await measureConcurrency(api, manifest, options.levels, options.duration, options['client-threads']),
     };
   } finally {
     await stopApi(api);
@@ -247,7 +249,7 @@ async function main() {
   const datasetName = basename(options.dataset);
   const timestamp = new Date().toISOString().replaceAll(':', '-').replaceAll('.', '-');
   const runDir = join(options.out, database, datasetName, `run-${timestamp}`);
-  const benchFiles = ['metrics.mjs', 'http.mjs', 'scenarios.mjs', 'run.mjs'].map(name => join(benchDir, name));
+  const benchFiles = ['metrics.mjs', 'http.mjs', 'scenarios.mjs', 'load-worker.mjs', 'run.mjs'].map(name => join(benchDir, name));
   const git = run(['git', 'rev-parse', 'HEAD']);
   const dirty = run(['git', 'status', '--porcelain']);
   const result = {
@@ -274,6 +276,7 @@ async function main() {
       write_samples: options['write-samples'], cold_runs: hooks.service ? options['cold-runs'] : 0,
       concurrency: options.levels, concurrency_seconds: options.duration, ingest_seconds: options['ingest-seconds'],
       api_workers: apiWorkers(hooks, options),
+      client_threads: options['client-threads'],
       reset: options.reset, skip_import: options['skip-import'],
     },
     environment: {

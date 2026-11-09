@@ -10,6 +10,7 @@ per database.
 bench/run.mjs                 runner (scenarios S1-S11, cold/warm, results)
 bench/scenarios.mjs           the scenarios, using only the REST API and the manifest
 bench/http.mjs                API process, request timing, summaries
+bench/load-worker.mjs         worker thread generating S10 search load
 bench/metrics.mjs             percentiles
 bench/compare.mjs             Markdown comparison of results
 bench/databases/<db>.mjs      hooks: namespace, import env, storage, version
@@ -40,6 +41,7 @@ npm run bench:compare -- ../results/postgres ../results/cassandra
 | `--concurrency`, `--duration` | `10,50,100`, 10 | S10 client counts and seconds per level |
 | `--ingest-seconds` | 10 | S9 duration |
 | `--api-workers` | 4 | API processes (`API_WORKERS`); the memory adapter always uses 1 |
+| `--client-threads` | 4 | Threads generating the S10 search load |
 
 The root `.env` is loaded, so `PG_PORT` and similar settings apply. A full
 run of one adapter takes roughly 2–3 minutes plus the import.
@@ -60,9 +62,11 @@ One Node.js process handles at most one CPU core. In a first PostgreSQL run
 with a single process, S10 reached about 430 searches/s at any client count.
 The API process was at 99 % of a core and PostgreSQL at about 50 % of one of
 its 4, so that run measured Node.js, not the database. The runner therefore
-starts the API with `--api-workers` processes (default 4). Use the same number
-for every database, and check whether the API or the database is the
-bottleneck before drawing conclusions from S10.
+starts the API with `--api-workers` processes (default 4). It also generates
+the S10 load from `--client-threads` threads (default 4), because a single
+runner process saturated next. Use the same numbers for every database, and
+check whether the API, the runner or the database is the bottleneck before
+drawing conclusions from S10.
 
 The **visible after** times poll search until it reflects the change, so a
 search index with a refresh interval shows its real delay, not an error.

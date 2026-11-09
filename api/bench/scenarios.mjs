@@ -3,6 +3,7 @@
 // scenarios undo their changes; ingested documents are granted only to a
 // principal that does not exist in the dataset, so later reads are unaffected.
 import { setTimeout as delay } from 'node:timers/promises';
+import { Worker } from 'node:worker_threads';
 import { request, summarize } from './http.mjs';
 import { summarizeLatencies } from './metrics.mjs';
 
@@ -215,14 +216,37 @@ export async function measureIngest(api, seconds) {
   return result;
 }
 
+// Search clients spread over worker threads; same result shape as load().
+async function threadedSearchLoad(api, paths, clients, durationMs, threads) {
+  const count = Math.min(threads, clients);
+  const deadline = Date.now() + durationMs;
+  const parts = await Promise.all(Array.from({ length: count }, (_, thread) => new Promise((resolvePromise, reject) => {
+    const share = Math.floor(clients / count) + (thread < clients % count ? 1 : 0);
+    const worker = new Worker(new URL('./load-worker.mjs', import.meta.url), {
+      workerData: { base: api.base, paths, clients: share, offset: thread, deadline },
+    });
+    worker.once('message', resolvePromise);
+    worker.once('error', reject);
+  })));
+  const samples = parts.flatMap(part => part.samples);
+  const errors = parts.flatMap(part => part.errors);
+  return {
+    successful: samples.length,
+    errors: errors.length,
+    first_error: errors[0] ?? null,
+    throughput_rps: Number((samples.length * 1000 / durationMs).toFixed(2)),
+    latency: summarize(samples),
+  };
+}
+
 // Clients cycle through the read scenarios that need no setup.
-export async function measureConcurrency(api, manifest, levels, seconds) {
+export async function measureConcurrency(api, manifest, levels, seconds, threads = 4) {
   const paths = readScenarios(manifest).filter(scenario => !scenario.temporaryGroups).map(scenario => scenario.path);
   const results = [];
   for (const withIngest of [false, true]) {
     for (const clients of levels) {
       const ingest = withIngest ? load(1, seconds * 1000, ingestOperation(api)) : null;
-      const searches = await load(clients, seconds * 1000, (worker, i) => request(api, paths[(worker + i) % paths.length]));
+      const searches = await threadedSearchLoad(api, paths, clients, seconds * 1000, threads);
       const result = {
         clients, with_ingest: withIngest, duration_s: seconds, searches,
         ingest: ingest ? await ingest : null,
