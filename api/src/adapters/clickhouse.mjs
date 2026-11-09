@@ -1,19 +1,350 @@
 /**
- * ClickHouse adapter: columnar append-only store. Owner: TBD (optional).
- * Driver: `npm install @clickhouse/client`. Config: CLICKHOUSE_URL.
+ * ClickHouse adapter: columnar, append-only store, fan-out on read (group
+ * grants are resolved at query time).
+ * Driver: @clickhouse/client (loaded lazily, so other adapters run without it).
+ * Config: CLICKHOUSE_URL (default: database sare_bench of the Compose service,
+ *         built from CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, CLICKHOUSE_HTTP_PORT as
+ *         in .env; use .../sare_test for contract tests), CLICKHOUSE_MAX_CONNECTIONS
+ *         (default 20), CLICKHOUSE_RESET=1 lets importDataset replace existing
+ *         data (contract tests only).
  *
- * Suggested starting tables:
- *   documents ENGINE = MergeTree ORDER BY did
- *   principal_documents(principal_key, did) ENGINE = MergeTree ORDER BY (principal_key, did)
- *   memberships ENGINE = ReplacingMergeTree ORDER BY (user_id, group_id)
- * Alternative: AggregatingMergeTree with groupBitmap(did) per principal;
- * a user's access is bitmapOr over their principals.
+ * Schema:
+ *   documents(DID UInt64, <DOCMETA columns>, version)     ORDER BY DID
+ *   acl_by_principal(principal_type, principal_id, did, version, is_deleted)
+ *     ORDER BY (principal_type, principal_id, did)          -- the inverted index
+ *   acl_by_document(same columns)                          -- a document's ACL,
+ *     ORDER BY (did, principal_type, principal_id)          -- filled by acl_mv
+ *   memberships(user_id, group_id, version, is_deleted)    ORDER BY (user_id, group_id)
  *
- * Revoking a grant needs a lightweight DELETE or a tombstone row; measure it,
- * because ClickHouse is optimised for appends.
+ * Why these shapes:
+ * - DID is a UInt64, so numeric order is the API order and `did > after` is a
+ *   primary-key range. JSON output quotes 64-bit integers, so DIDs come back as
+ *   strings without conversion.
+ * - ClickHouse 25.3 has no in-place UPDATE, so every mutable table is a
+ *   ReplacingMergeTree. A change or a new grant is an INSERT of a newer row; a
+ *   revocation inserts a row with is_deleted = 1. Background merges drop old
+ *   versions eventually; until then reads use FINAL, so a revocation is visible
+ *   to the next search. version defaults to now64(9) on the server, and equal
+ *   versions resolve to the last inserted row. The cost of FINAL is one thing to
+ *   benchmark; importDataset ends with OPTIMIZE ... FINAL so runs start merged.
+ * - acl_by_document is a second sort order of the same grants. A projection
+ *   cannot replace it, because FINAL queries ignore projections. The
+ *   materialized view copies every block inserted into acl_by_principal, so the
+ *   adapter writes grants to one table only.
+ * - Columns are typed where the generated values are not plain strings, or
+ *   repeat a lot (LowCardinality); the rest are Nullable(String). NULLs are
+ *   omitted on output, matching the generator's `nulls: omit`.
+ * - No PARTITION BY yet. At 1.4 B rows, partitioning by intDiv(did, 100000000)
+ *   would bound part and merge sizes; measure at 100 M.
+ *
+ * User search, two round trips: the user's groups, then one query with a
+ * UNION ALL branch per principal (the user and each group). Each branch reads
+ * at most `limit` DIDs in key order, so a page costs O(principals x limit)
+ * index entries even for a group granted on millions of documents. The
+ * branches are merged, deduplicated and cut to one page, and only that page's
+ * metadata is read. A single `principal_id IN (...) ORDER BY did LIMIT n` would
+ * read every grant of every principal instead, because the result is not in key
+ * order across principals.
+ *
+ * Variant to try later: AggregatingMergeTree with groupBitmapState(did) per
+ * principal; a page is bitmapSubsetLimit(bitmapOr(...), after + 1, limit).
+ * Revocation is the hard part there, because bitmaps only grow on merge.
  */
-import { createStubAdapter } from './stub.mjs';
+import { Readable } from 'node:stream';
+import { readDataset } from '../dataset.mjs';
+import { badRequest, conflict } from '../errors.mjs';
 
-export function createClickhouseAdapter() {
-  return createStubAdapter('clickhouse');
+const maxUInt64 = 18446744073709551615n;
+
+// DIDs above the UInt64 range cannot exist in the table.
+const storable = did => BigInt(did) <= maxUInt64;
+
+// DOCMETA columns, in the generator's order (script/generator.mjs metadataColumns).
+const metadataColumns = [
+  'DID', 'XCOMMENTS', 'XEXTERNALDATASET', 'XIDCPROFILE', 'XPARTITIONID',
+  'XWEBFLAG', 'XSTORAGERULE', 'XHASH', 'XPARENT_DOCUMENT_ID',
+  'XALGORITHM_OF_TIMESTAMP', 'XDATE_OF_TIMESTAMP', 'XHASH_FOR_TIMESTAMP',
+  'XNAZEVDOKUMENTU', 'XPORADOVECISLOVESPISU', 'XTYPDOKUMENTU', 'XDATUMPM',
+  'XDATUMVYDANI', 'XDATUMVYKONATELNOSTI', 'XDATUMDORUCENI',
+  'XDATUMPOTVRZENIDORUCENI', 'XDS_MESSAGE_ID', 'XBCVEC',
+  'XDATUMODEVZDANIDOSPISOVNY', 'XDRUHVEC', 'XPREDMETRIZENI', 'XROCNIK',
+  'XSKARTACNIZNAK', 'XNADRIZENYDOKUMENTID', 'XSUBMISSION_CONTENT_ID',
+  'XPRIZNAKANPRILOHA', 'XDATUMSKARTACE', 'XNAZEVSOUBORU', 'XGUIDPODANI',
+  'XIDRESITELSKEHOTYMU', 'XFILE_MIME_TYPE', 'XFILE_NAME', 'XSUBMISSION_TYPE',
+  'XUSER_AD_GUID', 'XUSER_AD_UPN', 'XRECIPIENT_IDENT', 'XRECIPIENT_REF_NUMBER',
+  'XSENDER_IDENT', 'XSENDER_REF_NUMBER', 'XANNOTATION', 'XKATEGORIEDOKUMENTU',
+  'XDATUMZMYLNENIDOKUMENTU', 'XSTUPENBEZPECOPRAVNENI',
+  'XPLNEURCENYSPISOVYZNAK', 'XSPISOVYZNAK', 'XDATUMVYTVORENI',
+  'XTYPENTITY', 'XDRUHENTITY', 'XCISLOSENATU', 'XDRUHPODPISU',
+  'XPLATNOSTCASOVEHORAZITKAOD', 'XPLATNOSTCASOVEHORAZITKADO',
+  'XMETODANORMALIZACEDOKUMENTU', 'XDIGESTALGORITMUS', 'XIDORGANIZACE',
+  'XLIBRARYGUID', 'XUCM10_DID', 'XUCM10_DDOCNAME', 'XUCM10_DCOLLECTIONID',
+];
+const knownColumns = new Set(metadataColumns);
+
+const columnTypes = {
+  DID: 'UInt64',
+  XROCNIK: 'Nullable(UInt16)',
+  // Round-trips as 2023-10-13T01:21:02.252Z with the settings below.
+  XDATUMVYTVORENI: "Nullable(DateTime64(3, 'UTC'))",
+  XTYPDOKUMENTU: 'LowCardinality(Nullable(String))',
+  XFILE_MIME_TYPE: 'LowCardinality(Nullable(String))',
+  XKATEGORIEDOKUMENTU: 'LowCardinality(Nullable(String))',
+  XIDORGANIZACE: 'LowCardinality(Nullable(String))',
+  XSPISOVYZNAK: 'LowCardinality(Nullable(String))',
+};
+
+const tables = ['documents', 'acl_by_principal', 'acl_by_document', 'memberships'];
+
+const schemaSql = [
+  `CREATE TABLE IF NOT EXISTS documents (
+    ${metadataColumns.map(column => `${column} ${columnTypes[column] ?? 'Nullable(String)'}`).join(',\n    ')},
+    version DateTime64(9) DEFAULT now64(9)
+  ) ENGINE = ReplacingMergeTree(version)
+  ORDER BY DID
+  -- A page reads about \`limit\` scattered DIDs; smaller granules read less per
+  -- lookup than the default 8192. Benchmark both.
+  SETTINGS index_granularity = 1024`,
+
+  `CREATE TABLE IF NOT EXISTS acl_by_principal (
+    principal_type Enum8('user' = 1, 'group' = 2),
+    principal_id String,
+    did UInt64,
+    version DateTime64(9) DEFAULT now64(9),
+    is_deleted UInt8 DEFAULT 0
+  ) ENGINE = ReplacingMergeTree(version, is_deleted)
+  ORDER BY (principal_type, principal_id, did)`,
+
+  `CREATE TABLE IF NOT EXISTS acl_by_document (
+    did UInt64,
+    principal_type Enum8('user' = 1, 'group' = 2),
+    principal_id String,
+    version DateTime64(9),
+    is_deleted UInt8
+  ) ENGINE = ReplacingMergeTree(version, is_deleted)
+  ORDER BY (did, principal_type, principal_id)`,
+
+  `CREATE MATERIALIZED VIEW IF NOT EXISTS acl_mv TO acl_by_document AS
+  SELECT did, principal_type, principal_id, version, is_deleted FROM acl_by_principal`,
+
+  `CREATE TABLE IF NOT EXISTS memberships (
+    user_id String,
+    group_id String,
+    version DateTime64(9) DEFAULT now64(9),
+    is_deleted UInt8 DEFAULT 0
+  ) ENGINE = ReplacingMergeTree(version, is_deleted)
+  ORDER BY (user_id, group_id)`,
+];
+
+// Sent with every request.
+const clickhouseSettings = {
+  date_time_input_format: 'best_effort',
+  date_time_output_format: 'iso',
+  output_format_json_quote_64bit_integers: 1,
+  // Keeps long imports and OPTIMIZE from looking idle to the HTTP connection.
+  send_progress_in_http_headers: 1,
+  http_headers_progress_interval_ms: '110000',
+};
+
+// Server errors caused by a value that does not fit its column.
+const invalidValue = /CANNOT_PARSE|CANNOT_READ|INCORRECT_DATA|TYPE_MISMATCH|CANNOT_CONVERT|VALUE_IS_OUT_OF_RANGE/;
+
+// Same variables and defaults as compose.yaml / .env.example.
+export function connectionOptions(config) {
+  const { CLICKHOUSE_USER = 'sare', CLICKHOUSE_PASSWORD = 'sare', CLICKHOUSE_HTTP_PORT = '8123' } = config;
+  const url = new URL(config.CLICKHOUSE_URL ?? `http://localhost:${CLICKHOUSE_HTTP_PORT}/sare_bench`);
+  return {
+    url: url.origin,
+    username: decodeURIComponent(url.username) || CLICKHOUSE_USER,
+    password: decodeURIComponent(url.password) || CLICKHOUSE_PASSWORD,
+    database: url.pathname.slice(1) || 'sare_bench',
+  };
+}
+
+// Columns to select for page.fields; DID always comes first.
+function selectList(fields) {
+  const columns = fields === '*' ? metadataColumns : ['DID', ...fields.filter(field => knownColumns.has(field))];
+  return [...new Set(columns)].map(column => `\`${column}\``).join(', ');
+}
+
+const allColumns = selectList('*');
+
+function omitNulls(row) {
+  for (const key of Object.keys(row)) if (row[key] === null) delete row[key];
+  return row;
+}
+
+function checkColumns(document) {
+  const unknown = Object.keys(document).filter(key => !knownColumns.has(key));
+  if (unknown.length) throw badRequest(`Unknown document field(s): ${unknown.join(', ')}`);
+}
+
+async function* mapRecords(records, map) {
+  for await (const record of records) yield map(record);
+}
+
+export function createClickhouseAdapter(config = {}) {
+  const options = connectionOptions(config);
+  const maxConnections = Number(config.CLICKHOUSE_MAX_CONNECTIONS ?? 20);
+  const reset = ['1', 'true'].includes(config.CLICKHOUSE_RESET);
+  let client;
+
+  const select = async (query, params = {}) =>
+    (await client.query({ query, query_params: params, format: 'JSONEachRow' })).json();
+
+  const insert = (table, values) => client.insert({ table, values, format: 'JSONEachRow' });
+
+  async function documentExists(did) {
+    const rows = await select('SELECT 1 FROM documents FINAL WHERE DID = {did:UInt64} LIMIT 1', { did });
+    return rows.length > 0;
+  }
+
+  async function insertDocument(document) {
+    try {
+      await insert('documents', [document]);
+    } catch (error) {
+      if (invalidValue.test(error.type ?? '')) throw badRequest(`Invalid document: ${error.message}`);
+      throw error;
+    }
+  }
+
+  const grantRow = (did, type, principalId, deleted = 0) =>
+    ({ principal_type: type, principal_id: principalId, did, is_deleted: deleted });
+
+  async function findPage(principals, { limit, after, fields }) {
+    if (after !== null && !storable(after)) return [];
+    const params = { limit, ...(after !== null && { after }) };
+    const range = after === null ? '' : ' AND did > {after:UInt64}';
+    const branches = principals.map(([type, id], i) => {
+      params[`p${i}`] = id;
+      return `(SELECT did FROM acl_by_principal FINAL
+        WHERE principal_type = '${type}' AND principal_id = {p${i}:String}${range}
+        ORDER BY did LIMIT {limit:UInt32})`;
+    });
+    const rows = await select(`
+      SELECT ${selectList(fields)} FROM documents FINAL
+      WHERE DID IN (
+        SELECT DISTINCT did FROM (${branches.join('\n        UNION ALL\n        ')})
+        ORDER BY did LIMIT {limit:UInt32})
+      ORDER BY DID`, params);
+    return rows.map(omitNulls);
+  }
+
+  return {
+    name: 'clickhouse',
+
+    async init() {
+      const { createClient } = await import('@clickhouse/client');
+      client = createClient({
+        ...options,
+        max_open_connections: maxConnections,
+        // Bulk import and OPTIMIZE can run for a long time.
+        request_timeout: 60 * 60 * 1000,
+        clickhouse_settings: clickhouseSettings,
+      });
+      for (const query of schemaSql) await client.command({ query });
+    },
+
+    async close() {
+      await client?.close();
+    },
+
+    async importDataset(directory) {
+      const [{ used }] = await select(`SELECT sum(total_rows) > 0 AS used FROM system.tables
+        WHERE database = currentDatabase() AND name IN ('documents', 'acl_by_principal', 'memberships')`);
+      if (used && !reset) throw new Error('importDataset needs an empty database (CLICKHOUSE_RESET=1 replaces the data)');
+      for (const table of tables) await client.command({ query: `TRUNCATE TABLE ${table}` });
+
+      // One streaming INSERT per table; the server forms large blocks itself.
+      const stream = (name, map) => Readable.from(mapRecords(readDataset(directory, name), map));
+      await Promise.all([
+        insert('documents', stream('documents', document => document)),
+        insert('acl_by_principal', stream('acl', grant => grantRow(grant.document_id, grant.principal_type, grant.principal_id))),
+        insert('memberships', stream('memberships', ({ user_id, group_id }) => ({ user_id, group_id }))),
+      ]);
+      // Benchmarks start from merged parts, where FINAL is cheapest.
+      for (const table of tables) await client.command({ query: `OPTIMIZE TABLE ${table} FINAL` });
+    },
+
+    async getDocument(did) {
+      if (!storable(did)) return null;
+      const [row] = await select(`SELECT ${allColumns} FROM documents FINAL WHERE DID = {did:UInt64}`, { did });
+      return row ? omitNulls(row) : null;
+    },
+
+    // Not atomic: two concurrent creates of one DID can both pass the check, and
+    // the later row then replaces the earlier one. ClickHouse has no unique keys.
+    async createDocument(document, grants) {
+      if (!storable(document.DID)) throw badRequest('DID is out of range');
+      checkColumns(document);
+      if (await documentExists(document.DID)) throw conflict(`Document ${document.DID} already exists`);
+      await insertDocument(document);
+      if (grants.length) {
+        await insert('acl_by_principal', grants.map(grant => grantRow(document.DID, grant.principal_type, grant.principal_id)));
+      }
+      return document;
+    },
+
+    // Writes a new version of the whole row; FINAL returns the newest one.
+    async updateDocument(did, changes) {
+      checkColumns(changes);
+      const current = await this.getDocument(did);
+      if (!current) return null;
+      const document = { ...current, ...changes, DID: did };
+      await insertDocument(document);
+      return omitNulls(document);
+    },
+
+    async getAcl(did) {
+      if (!storable(did)) return null;
+      const [exists, rows] = await Promise.all([
+        documentExists(did),
+        select(`SELECT principal_type, principal_id FROM acl_by_document FINAL
+          WHERE did = {did:UInt64} ORDER BY principal_type, principal_id`, { did }),
+      ]);
+      return exists ? rows.map(row => ({ ...row, permission: 'read' })) : null;
+    },
+
+    async addGrant(did, grant) {
+      if (!storable(did) || !await documentExists(did)) return false;
+      await insert('acl_by_principal', [grantRow(did, grant.principal_type, grant.principal_id)]);
+      return true;
+    },
+
+    async removeGrant(did, type, principalId) {
+      if (!storable(did)) return false;
+      const rows = await select(`SELECT 1 FROM acl_by_document FINAL
+        WHERE did = {did:UInt64} AND principal_type = {type:String} AND principal_id = {id:String} LIMIT 1`,
+      { did, type, id: principalId });
+      if (!rows.length) return false;
+      await insert('acl_by_principal', [grantRow(did, type, principalId, 1)]);
+      return true;
+    },
+
+    async getMemberships(userId) {
+      const rows = await select(
+        'SELECT group_id FROM memberships FINAL WHERE user_id = {user:String} ORDER BY group_id', { user: userId });
+      return rows.map(row => row.group_id);
+    },
+
+    // Inserts only the difference: tombstones for removed groups, rows for added ones.
+    async setMemberships(userId, groupIds) {
+      const before = new Set(await this.getMemberships(userId));
+      const after = new Set(groupIds);
+      const rows = [
+        ...[...before].filter(group => !after.has(group)).map(group_id => ({ user_id: userId, group_id, is_deleted: 1 })),
+        ...[...after].filter(group => !before.has(group)).map(group_id => ({ user_id: userId, group_id, is_deleted: 0 })),
+      ];
+      if (rows.length) await insert('memberships', rows);
+    },
+
+    async findDocumentsForUser(userId, page) {
+      const groups = await this.getMemberships(userId);
+      return findPage([['user', userId], ...groups.map(group => ['group', group])], page);
+    },
+
+    async findDocumentsForGroup(groupId, page) {
+      return findPage([['group', groupId]], page);
+    },
+  };
 }

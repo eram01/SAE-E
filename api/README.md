@@ -53,7 +53,7 @@ curl "localhost:3000/users/u00000001/documents?limit=100&after=4711"
 | `src/adapters/postgres.mjs` | PostgreSQL | Stub (501) |
 | `src/adapters/cassandra.mjs` | Cassandra / ScyllaDB | Stub (501) |
 | `src/adapters/elasticsearch.mjs` | Elasticsearch / OpenSearch | Stub (501) |
-| `src/adapters/clickhouse.mjs` | ClickHouse | Stub (501), optional |
+| `src/adapters/clickhouse.mjs` | ClickHouse | Done: fan-out on read (`CLICKHOUSE_URL`, `CLICKHOUSE_RESET=1` for tests) |
 
 The contract is documented in [`src/adapters/index.mjs`](src/adapters/index.mjs);
 each stub's header suggests a starting schema. To implement one:
