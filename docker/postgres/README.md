@@ -267,6 +267,52 @@ Windows laptop and one PostgreSQL container; they do not establish performance
 at 1.4 B documents or under concurrent load. The separate earlier notebook/manual
 measurements above are not combined with this run.
 
+### Shared benchmark run (2026-11-09)
+
+This is the first run with the shared runner (`npm run bench:postgres -- --reset`,
+default options), from a clean working tree. It ran on a laptop with an
+i5-12450H (12 threads), Windows 11 and Docker Desktop, with the container
+limited to 4 CPU / 8 GB. Full data:
+[`results.json`](../../results/postgres/benchmark-1m/run-2026-11-09T22-06-26-988Z/results.json),
+[`summary.csv`](../../results/postgres/benchmark-1m/run-2026-11-09T22-06-26-988Z/summary.csv);
+`npm run bench:compare -- ../results/postgres` prints all tables.
+
+| Metric (API Server-Timing, p50 / p95) | Fan-out on read | Hybrid fan-out on write |
+| --- | ---: | ---: |
+| Import | 56 s | 115 s |
+| Storage | 1.24 GB | 3.41 GB |
+| S1 typical user | 3.57 / 8.11 ms | 3.52 / 10.9 ms |
+| S2 heavy user | 5.05 / 15.1 ms | 3.68 / 10.2 ms |
+| S3 org-wide-only user | 3.13 / 7.94 ms | 2.93 / 7.88 ms |
+| S5 heavy user, deep page | 4.86 / 15.8 ms | 3.19 / 11.7 ms |
+| S6 org-wide / largest group, p50 | 3.12 / 3.04 ms | 3.19 / 3.61 ms |
+| First request after restart, S1 / S2 | 13.1 / 5.4 ms | 56.0 / 18.6 ms |
+| S7 grant add / remove, p50 | 4.29 / 3.64 ms | 9.61 / 10.2 ms |
+| S7 removed grant gone from search, p50 | 9.5 ms | 13.1 ms |
+| S8 three memberships add / remove, p50 | 8.49 / 7.88 ms | 12.6 / 35.9 ms |
+| S9 ingest, one writer | 79 documents/s | 101 documents/s |
+| S10 10 / 100 clients | 539 / 698 searches/s | 619 / 677 searches/s |
+| S10 100 clients, client p95 | 210 ms | 230 ms |
+
+The picture matches the earlier runs:
+
+- The hybrid makes the heavy user faster and the S8 removal slower.
+- The hybrid needs 2.75× the storage and 2× the import time.
+- The first search after a restart is slower for the hybrid, because its
+  extra `user_documents` table must be read from disk first.
+
+Limits of this run:
+
+- **S10 does not measure PostgreSQL's capacity.** PostgreSQL used only about
+  1.3 of its 4 CPUs at 100 clients. With a single API process, the API was at
+  99 % of one core; the runner now uses 4 API processes and 4 load threads.
+  The remaining limit is most likely the laptop or the Docker Desktop network
+  layer (not verified). Compare S10 between databases only on the benchmark
+  machine.
+- **Throughput with ingest:** S10 with ingest came out slightly higher than
+  without, so the differences between those rows are noise.
+- **p95 values** vary by several milliseconds between runs on this laptop.
+
 ## Pros and cons
 
 Measured means the laptop runs on benchmark-1m described above. These are
