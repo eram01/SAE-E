@@ -18,6 +18,9 @@ ADAPTER=postgres npm run import -- ../data/benchmark-1m
 On Windows PowerShell set variables first, e.g. `$env:ADAPTER = 'postgres'`.
 `PORT` defaults to 3000.
 
+Benchmarks: `npm run bench -- --adapter <name>` runs the shared scenarios
+S1–S11 for any adapter, see [`bench/README.md`](bench/README.md).
+
 ## Endpoints
 
 | Method | Path | Purpose |

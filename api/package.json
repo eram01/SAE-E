@@ -8,6 +8,8 @@
   "scripts": {
     "start": "node src/main.mjs",
     "import": "node src/import.mjs",
-    "test": "node --test test/api.test.mjs"
+    "test": "node --test test/api.test.mjs test/benchmark.test.mjs test/bench-runner.test.mjs",
+    "bench": "node bench/run.mjs",
+    "bench:compare": "node bench/compare.mjs"
   }
 }
