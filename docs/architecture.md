@@ -25,7 +25,7 @@ of work.
 | Architecture design | Sections 3–5 |
 | UML models and visualization | Section 4 |
 | Evaluation of architecture quality | Sections 3 and 6 |
-| Proof of concept | Section 7: `api/`, adapters, generator, benchmarks |
+| Proof of concept | `api/` (REST API, adapters, contract tests), `api/bench/` (shared benchmark), `script/` (generator), `compose.yaml` |
 
 ## 2. What we know and what we assume
 
@@ -47,16 +47,22 @@ of work.
 ## 3. Quality requirements
 
 The targets are proposals until the client confirms them. All evidence so far
-comes from single-client, warm-cache runs on a laptop with 1 M documents, so it
-shows direction, not whether a target is met at full scale.
+comes from runs on a laptop with 1 M documents, so it shows direction, not
+whether a target is met at full scale.
+
+All databases are measured with the shared benchmark in
+[`api/bench/`](../api/bench/README.md). It runs scenarios S1–S11 from
+[`PLAN.md`](PLAN.md) through the REST API and writes one result format, so the
+quality scenarios below can be compared across databases with
+`npm run bench:compare`.
 
 | ID | Quality | Scenario | Proposed target | Evidence so far |
 | --- | --- | --- | --- | --- |
-| Q1 | Performance | A user requests the first page of 100 results | p50 < 1 s, p95 < 2 s, p99 < 5 s at 1.4 B documents | PostgreSQL at 1 M: API p95 of 2.3–5.3 ms (read variant). No data at 10 M or above |
-| Q2 | Performance under skew | A user in many groups, or behind an org-wide group | Same as Q1 | PostgreSQL at 1 M: heavy user p95 5.3 ms, org-wide-only user p95 3.5 ms |
-| Q3 | Security | A permission is removed | Deadline to be set by the client | PostgreSQL: visible to the next search, checked by contract tests. Delay not yet compared across databases |
+| Q1 | Performance | A user requests the first page of 100 results | p50 < 1 s, p95 < 2 s, p99 < 5 s at 1.4 B documents | PostgreSQL at 1 M: API p95 of 2.8–15.8 ms for one client (read variant); 100 clients: ~700 searches/s, client p95 ~210 ms. No data at 10 M or above |
+| Q2 | Performance under skew | A user in many groups, or behind an org-wide group | Same as Q1 | PostgreSQL at 1 M: heavy user p95 15.1 ms, org-wide-only user p95 7.9 ms |
+| Q3 | Security | A permission is removed | Deadline to be set by the client | PostgreSQL: removed grant gone from search after ~10 ms (S7), removed memberships after ~12 ms (S8), including the API round trips. Other databases: not yet measured |
 | Q4 | Scalability | Data grows to 1.4 B and beyond | Latency stays within Q1; growth path known | Not measured |
-| Q5 | Ingest | New documents with ACLs arrive during searches | Rate to be set by the client | Not measured |
+| Q5 | Ingest | New documents with ACLs arrive during searches | Rate to be set by the client | PostgreSQL at 1 M: 80–100 documents/s from one sequential writer through the API; searches kept their throughput meanwhile (S9, S10). Bulk import: 1 M documents in 56 s |
 | Q6 | Modifiability | A storage technology is replaced | No API or test changes | Supported so far: the Cassandra branch changes only its adapter and dependencies |
 | Q7 | Testability | A new implementation must return correct results | Automatic check | Done: contract tests compare results with a brute-force answer |
 | Q8 | Cost | Storage for one approach | Fits the client's budget (unknown) | PostgreSQL at 1 M: 1.24 GB (read), 3.41 GB (hybrid) |
@@ -237,8 +243,11 @@ sequenceDiagram
 - **Decision:** one REST API and one adapter contract, with contract tests that
   run through the API against any adapter.
 - **Consequences:** benchmarks and correctness checks are identical for every
-  database, and adding one should not change the API. The contract limits
-  database-specific features, and a generic layer adds some latency.
+  database, and adding one should not change the API. The shared benchmark
+  relies on this: it measures every database through the same API, and a
+  database adds only a small hooks file (import namespace, storage size,
+  version). The contract limits database-specific features, and a generic
+  layer adds some latency.
 
 ### ADR-3: Where group permissions are expanded
 
@@ -248,15 +257,21 @@ sequenceDiagram
   - Full fan-out on write: rejected. With our generated data it would create
     896 M rows for 1 M documents.
   - Hybrid: precompute direct grants and small groups, resolve large groups on read.
-- **Evidence (PostgreSQL, 1 M documents, repeatable run of 2026-11-02):**
+- **Evidence (PostgreSQL, 1 M documents, shared benchmark run of 2026-11-09
+  on one laptop; `results/postgres/benchmark-1m/` on branch `adapter/postgres`):**
 
   | Metric | Fan-out on read | Hybrid |
   | --- | ---: | ---: |
-  | Import | 122.6 s | 412.1 s |
+  | Import | 56 s | 115 s |
   | Storage | 1.24 GB | 3.41 GB |
-  | Heavy user, API p50 / p95 | 4.63 / 5.33 ms | 3.34 / 3.94 ms |
-  | Typical user, API p50 / p95 | 3.09 / 4.08 ms | 3.09 / 4.26 ms |
-  | Change 3 memberships, add / remove, API p50 | 7.05 / 6.54 ms | 21.32 / 52.11 ms |
+  | Heavy user, API p50 / p95 | 5.05 / 15.1 ms | 3.68 / 10.2 ms |
+  | Typical user, API p50 / p95 | 3.57 / 8.11 ms | 3.52 / 10.9 ms |
+  | Change 3 memberships, add / remove, API p50 | 8.49 / 7.88 ms | 12.6 / 35.9 ms |
+  | 100 concurrent clients | 698 searches/s | 677 searches/s |
+
+  An earlier run on another laptop (2026-11-02, PostgreSQL-only runner) showed
+  the same pattern with a slower import (123 s / 412 s). p95 values vary by
+  several milliseconds between runs on a laptop.
 
 - **Current view:** fan-out on read is the better PostgreSQL default so far. The
   hybrid only helps users with many small groups, and it costs storage, import
@@ -289,8 +304,12 @@ implement or measure synchronization.
 
 ### ADR-6: Which database to recommend (open)
 
-Decided from the shared benchmarks on identical datasets, weighed against the
-quality requirements in section 3. Not yet possible: only PostgreSQL has results.
+Decided from the shared benchmark on identical datasets, weighed against the
+quality requirements in section 3. Each owner runs `npm run bench -- --adapter <name>`
+on the same machine with the same limits and commits the results;
+`npm run bench:compare` then produces the comparison table and warns when runs
+are not comparable. Not yet possible: only PostgreSQL has results from the
+shared runner.
 
 ## 6. Quality evaluation
 
