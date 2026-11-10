@@ -13,8 +13,9 @@
  * update cost and refresh interval impact. Bulk import: the _bulk API.
  */
 import { readDataset } from '../dataset.mjs';
-import { principalKey } from '../ids.mjs';
+import { principalKey, project } from '../ids.mjs';
 import { createStubAdapter } from './stub.mjs';
+import { conflict } from '../errors.mjs';
 
 // documents/ and acl/ are both written in DID order, and the grants of one
 // document are consecutive. Reading both streams side by side attaches each
@@ -41,6 +42,7 @@ export function createElasticsearchAdapter(config = {}) {
   const documentsIndex = `${prefix}_documents`;
   const membershipsIndex = `${prefix}_memberships`;
   const reset = ['1', 'true'].includes(config.ES_RESET);
+  const refresh = config.ES_REFRESH ?? 'wait_for'
   let client;
 
   const indexDefinitions = {
@@ -77,6 +79,38 @@ export function createElasticsearchAdapter(config = {}) {
     for (const [index, body] of Object.entries(indexDefinitions)) {
       await createIndexIfMissing(index, body);
     }
+  }
+
+    async function groupsOf(userId) {
+    const response = await client.get({ index: membershipsIndex, id: userId }, { ignore: [404] });
+    return response.found ? response._source.groups : [];
+  }
+
+  // One page of documents granted to any of `principals`, ordered by DID.
+  async function findPage(principals, { limit, after, fields }) {
+    const response = await client.search({
+      index: documentsIndex,
+      size: limit,
+      query: { bool: { filter: { terms: { principals } } } },
+      sort: [{ DID: 'asc' }],
+      ...(after !== null && { search_after: [Number(after)] }),
+      _source: fields === '*' ? { excludes: ['principals'] } : fields,
+      track_total_hits: false,
+    });
+    const documents = response.hits.hits.map(hit => hit._source);
+    return fields === '*' ? documents : documents.map(document => project(document, fields));
+  }
+
+  // The stored record of one document, or null when it does not exist.
+  async function getSource(did, options = {}) {
+    const response = await client.get({ index: documentsIndex, id: did, ...options }, { ignore: [404] });
+    return response.found ? response._source : null;
+  }
+
+  // "group:g00000002" -> { principal_type: 'group', principal_id: 'g00000002', permission: 'read' }
+  function grantFromKey(key) {
+    const separator = key.indexOf(':');
+    return { principal_type: key.slice(0, separator), principal_id: key.slice(separator + 1), permission: 'read' };
   }
 
   // Methods not listed here still answer 501 (from the stub).
@@ -137,6 +171,102 @@ export function createElasticsearchAdapter(config = {}) {
       await client.indices.putSettings({ index: indices, settings: { refresh_interval: null } });
       await client.indices.refresh({ index: indices });
       await client.indices.forcemerge({ index: documentsIndex, max_num_segments: 1 });
+    },
+
+    async getMemberships(userId) {
+      return [...await groupsOf(userId)].sort();
+    },
+
+    async findDocumentsForUser(userId, page) {
+      const groups = await groupsOf(userId);
+      const principals = [principalKey('user', userId), ...groups.map(group => principalKey('group', group))];
+      return findPage(principals, page);
+    },
+
+    async findDocumentsForGroup(groupId, page) {
+      return findPage([principalKey('group', groupId)], page);
+    },
+
+        async getDocument(did) {
+      return getSource(did, { _source_excludes: ['principals'] });
+    },
+
+    async createDocument(document, grants) {
+      const principals = [...new Set(grants.map(grant => principalKey(grant.principal_type, grant.principal_id)))];
+      try {
+        await client.create({ index: documentsIndex, id: document.DID, document: { ...document, principals }, refresh });
+      } catch (error) {
+        if (error.meta?.statusCode === 409) throw conflict(`Document ${document.DID} already exists`);
+        throw error;
+      }
+      return document;
+    },
+
+    async updateDocument(did, changes) {
+      const { principals, ...fields } = changes;   // the ACL is changed only through addGrant / removeGrant
+      try {
+        const response = await client.update({
+          index: documentsIndex,
+          id: did,
+          doc: { ...fields, DID: did },
+          _source: { excludes: ['principals'] },
+          retry_on_conflict: 3,
+          refresh,
+        });
+        return response.get._source;
+      } catch (error) {
+        if (error.meta?.statusCode === 404) return null;
+        throw error;
+      }
+    },
+
+        async getAcl(did) {
+      const source = await getSource(did, { _source: ['principals'] });
+      return source ? source.principals.map(grantFromKey) : null;
+    },
+
+    async addGrant(did, grant) {
+      try {
+        await client.update({
+          index: documentsIndex,
+          id: did,
+          script: {
+            source: `if (ctx._source.principals.contains(params.key)) { ctx.op = 'noop' }
+                     else { ctx._source.principals.add(params.key) }`,
+            params: { key: principalKey(grant.principal_type, grant.principal_id) },
+          },
+          retry_on_conflict: 3,
+          refresh,
+        });
+        return true;
+      } catch (error) {
+        if (error.meta?.statusCode === 404) return false;
+        throw error;
+      }
+    },
+
+    async removeGrant(did, type, principalId) {
+      try {
+        const response = await client.update({
+          index: documentsIndex,
+          id: did,
+          script: {
+            source: `int i = ctx._source.principals.indexOf(params.key);
+                     if (i < 0) { ctx.op = 'noop' } else { ctx._source.principals.remove(i) }`,
+            params: { key: principalKey(type, principalId) },
+          },
+          retry_on_conflict: 3,
+          refresh,
+        });
+        return response.result === 'updated';
+      } catch (error) {
+        if (error.meta?.statusCode === 404) return false;
+        throw error;
+      }
+    },
+
+    async setMemberships(userId, groupIds) {
+      await client.index({ index: membershipsIndex, id: userId, document: { groups: groupIds } });
     },
   });
 }
