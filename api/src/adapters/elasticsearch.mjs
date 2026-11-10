@@ -36,7 +36,51 @@ async function* documentsWithPrincipals(directory) {
   }
 }
 
-export function createElasticsearchAdapter(config = {}) {
+// Moves the listed top-level keys into `body`, the request shape the
+// OpenSearch client expects ({ index, body: { query, ... } }).
+function moveToBody(params = {}, keys) {
+  const rest = { ...params };
+  const body = {};
+  for (const key of keys) {
+    if (key in rest) {
+      body[key] = rest[key];
+      delete rest[key];
+    }
+  }
+  return Object.keys(body).length ? { ...rest, body } : rest;
+}
+
+// Wraps the OpenSearch client so it accepts the same calls as the
+// Elasticsearch 8 client and returns the response body directly.
+// Only the methods this adapter uses are mapped.
+function openSearchCompat(client) {
+  const call = (method, toRequest = params => params) =>
+    async (params, options) => (await method(toRequest(params), options)).body;
+
+  return {
+    ping: call(client.ping.bind(client)),
+    get: call(client.get.bind(client)),
+    count: call(client.count.bind(client)),
+    search: call(client.search.bind(client),
+      params => moveToBody(params, ['query', 'sort', 'search_after', '_source', 'track_total_hits', 'size'])),
+    create: call(client.create.bind(client), ({ document, ...rest }) => ({ ...rest, body: document })),
+    index: call(client.index.bind(client), ({ document, ...rest }) => ({ ...rest, body: document })),
+    update: call(client.update.bind(client), params => moveToBody(params, ['doc', 'script', '_source'])),
+    indices: {
+      exists: call(client.indices.exists.bind(client.indices)),
+      create: call(client.indices.create.bind(client.indices), params => moveToBody(params, ['settings', 'mappings'])),
+      delete: call(client.indices.delete.bind(client.indices)),
+      putSettings: call(client.indices.putSettings.bind(client.indices),
+        ({ settings, ...rest }) => ({ ...rest, body: settings })),
+      refresh: call(client.indices.refresh.bind(client.indices)),
+      forcemerge: call(client.indices.forcemerge.bind(client.indices)),
+    },
+    helpers: client.helpers,
+    close: () => client.close(),
+  };
+}
+
+export function createElasticsearchAdapter(config = {}, engine = 'elasticsearch') {
   const url = config.ES_URL ?? 'http://localhost:9200';
   const prefix = config.ES_INDEX ?? 'sare_bench';        // sare_test for npm test
   const documentsIndex = `${prefix}_documents`;
@@ -114,11 +158,16 @@ export function createElasticsearchAdapter(config = {}) {
   }
 
   // Methods not listed here still answer 501 (from the stub).
-  return createStubAdapter('elasticsearch', {
+  return createStubAdapter(engine, {
     async init() {
       // Imported here so the other adapters run without this package.
-      const { Client } = await import('@elastic/elasticsearch');
-      client = new Client({ node: url });
+      if (engine === 'opensearch') {
+        const { Client } = await import('@opensearch-project/opensearch');
+        client = openSearchCompat(new Client({ node: url }));
+      } else {
+        const { Client } = await import('@elastic/elasticsearch');
+        client = new Client({ node: url });
+      }
       await client.ping();
       await createIndices();
     },

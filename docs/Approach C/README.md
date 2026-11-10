@@ -111,7 +111,7 @@ Grant and document writes use `refresh: wait_for` (configurable with
 
 ## First measurements (benchmark-1m)
 
-MacBook Air, macOS + Docker Desktop, Elasticsearch 8.17.4, limits 4 CPU /
+MacBook Air M3, macOS + Docker Desktop, Elasticsearch 8.17.4, limits 4 CPU /
 8 GB, heap 4 GB, warm cache. Not yet a benchmark run: 30 sequential requests
 per row, server-side time from the `Server-Timing` header.
 
