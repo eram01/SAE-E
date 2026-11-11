@@ -196,9 +196,11 @@ async function benchmarkAdapter(adapter, hooks, manifest, options) {
   }
 }
 
+// Line endings are normalized, so a Windows checkout (CRLF) of the same commit
+// gets the same hash as a Linux or macOS one (LF).
 async function sha256(files) {
   const hash = createHash('sha256');
-  for (const file of files) hash.update(await readFile(file));
+  for (const file of files) hash.update((await readFile(file, 'utf8')).replaceAll('\r\n', '\n'));
   return hash.digest('hex');
 }
 

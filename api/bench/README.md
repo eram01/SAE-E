@@ -98,7 +98,10 @@ Two time measures are recorded:
 - `client_wall_ms`: the full round trip, which includes HTTP.
 
 `bench:compare` warns when runs differ in dataset, runner version, machine,
-container limits or options. Commit the results: `results/` is versioned.
+container limits or options. The hashes ignore line endings, so Windows and
+Linux checkouts of the same commit match. Runs made before 2026-11-11 hashed
+the raw files, so a Windows checkout with CRLF line endings shows up as a
+different dataset and runner. Commit the results: `results/` is versioned.
 
 ### Rules for comparable results
 
