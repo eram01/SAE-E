@@ -1,7 +1,11 @@
 /**
  * ClickHouse adapter: columnar, append-only store, fan-out on read (group
  * grants are resolved at query time).
- * Driver: @clickhouse/client (loaded lazily, so other adapters run without it).
+ * Driver: @clickhouse/client (loaded lazily, so other adapters run without it),
+ *         used for the schema and the bulk import. Per-request queries go over
+ *         plain keep-alive HTTP instead (see `createHttpQueries`): the driver
+ *         starts every request with `await sleep(0)`, a setTimeout that waits for
+ *         the next timer tick, which is 15.6 ms on Windows and ~1 ms on Linux.
  * Config: CLICKHOUSE_URL (default: database sare_bench of the Compose service,
  *         built from CLICKHOUSE_USER, CLICKHOUSE_PASSWORD, CLICKHOUSE_HTTP_PORT as
  *         in .env; use .../sare_test for contract tests), CLICKHOUSE_MAX_CONNECTIONS
@@ -55,6 +59,7 @@
  * principal; a page is bitmapSubsetLimit(bitmapOr(...), after + 1, limit).
  * Revocation is the hard part there, because bitmaps only grow on merge.
  */
+import http from 'node:http';
 import { Readable } from 'node:stream';
 import { readDataset } from '../dataset.mjs';
 import { badRequest, conflict } from '../errors.mjs';
@@ -118,7 +123,11 @@ const schemaSql = [
     version DateTime64(9) DEFAULT now64(9),
     is_deleted UInt8 DEFAULT 0
   ) ENGINE = ReplacingMergeTree(version, is_deleted)
-  ORDER BY (principal_type, principal_id, did)`,
+  ORDER BY (principal_type, principal_id, did)
+  -- A page reads ~limit grants per principal; ClickHouse reads whole granules,
+  -- so 1024 instead of 8192 halves the rows a heavy-user search reads
+  -- (-23 % time at 1 M documents) at no measurable storage cost.
+  SETTINGS index_granularity = 1024`,
 
   `CREATE TABLE IF NOT EXISTS acl_by_document (
     did UInt64,
@@ -127,7 +136,8 @@ const schemaSql = [
     version DateTime64(9),
     is_deleted UInt8
   ) ENGINE = ReplacingMergeTree(version, is_deleted)
-  ORDER BY (did, principal_type, principal_id)`,
+  ORDER BY (did, principal_type, principal_id)
+  SETTINGS index_granularity = 1024`,
 
   `CREATE MATERIALIZED VIEW IF NOT EXISTS acl_mv TO acl_by_document AS
   SELECT did, principal_type, principal_id, version, is_deleted FROM acl_by_principal`,
@@ -138,7 +148,8 @@ const schemaSql = [
     version DateTime64(9) DEFAULT now64(9),
     is_deleted UInt8 DEFAULT 0
   ) ENGINE = ReplacingMergeTree(version, is_deleted)
-  ORDER BY (user_id, group_id)`,
+  ORDER BY (user_id, group_id)
+  SETTINGS index_granularity = 1024`,
 ];
 
 // Sent with every request.
@@ -202,6 +213,72 @@ const insertMembershipsSql = `INSERT INTO memberships (user_id, group_id, versio
 const documentVersionSql = `SELECT concat(replaceOne(toString(v, 'UTC'), ' ', 'T'), 'Z') AS version
   FROM (SELECT ${nextVersion('documents', 'DID = {did:UInt64}')} AS v)`;
 
+// Value of a {name:Type} query parameter, escaped as @clickhouse/client does.
+function formatParam(value, quoted = false) {
+  if (Array.isArray(value)) return `[${value.map(item => formatParam(item, true)).join(',')}]`;
+  if (typeof value !== 'string') return String(value);
+  const escaped = value.replace(/[\t\n\r'\\]/g, char => ({ '\t': '\\t', '\n': '\\n', '\r': '\\r', "'": "\\'", '\\': '\\\\' })[char]);
+  return quoted ? `'${escaped}'` : escaped;
+}
+
+// Queries and small inserts over keep-alive HTTP, one write per request and no
+// timers on the request path. Errors are parsed like the driver's, so error.type
+// (e.g. CANNOT_PARSE_INPUT_ASSERTION_FAILED) stays available.
+function createHttpQueries({ url, username, password, database }, maxConnections, parseError) {
+  const agent = new http.Agent({ keepAlive: true, maxSockets: maxConnections, noDelay: true });
+  const target = new URL(url);
+  const authorization = `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`;
+  // wait_end_of_query: the server buffers the (small) response, so an error is
+  // always reported with an error status instead of inside a 200 response.
+  // max_threads / max_block_size: these queries read about `limit` rows per
+  // principal. With the defaults (one thread per core, 65,536-row blocks)
+  // ClickHouse reads ahead in big blocks on every thread before LIMIT stops it:
+  // 237 k rows for the first 100 grants of the largest group, 5 k with these
+  // values (12.4 -> 2.3 ms). One thread per query also suits many concurrent
+  // small queries better than every query claiming every core.
+  const settings = { ...clickhouseSettings, wait_end_of_query: 1, max_threads: 1, max_block_size: 1024 };
+  delete settings.send_progress_in_http_headers;
+  delete settings.http_headers_progress_interval_ms;
+
+  function send(sql, params = {}, body = sql) {
+    const search = new URLSearchParams({ database, ...settings });
+    if (body !== sql) search.set('query', sql);
+    for (const [name, value] of Object.entries(params)) search.set(`param_${name}`, formatParam(value));
+    return new Promise((resolve, reject) => {
+      const request = http.request({
+        host: target.hostname, port: target.port || 80, method: 'POST', path: `/?${search}`, agent,
+        headers: { Authorization: authorization, 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(body) },
+      }, response => {
+        const chunks = [];
+        response.on('data', chunk => chunks.push(chunk));
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          if (response.statusCode === 200) resolve(text);
+          else reject(parseError(text) ?? new Error(`ClickHouse HTTP ${response.statusCode}: ${text}`));
+        });
+        response.on('error', reject);
+      });
+      request.setTimeout(60000, () => request.destroy(new Error('ClickHouse request timed out after 60 s')));
+      request.on('error', reject);
+      request.end(body);
+    });
+  }
+
+  return {
+    async select(sql, params) {
+      const text = await send(`${sql}\nFORMAT JSONEachRow`, params);
+      return text ? text.trimEnd().split('\n').map(line => JSON.parse(line)) : [];
+    },
+    async command(sql, params) {
+      await send(sql, params);
+    },
+    async insert(table, rows) {
+      await send(`INSERT INTO ${table} FORMAT JSONEachRow`, {}, rows.map(row => JSON.stringify(row)).join('\n'));
+    },
+    close: () => agent.destroy(),
+  };
+}
+
 async function* mapRecords(records, map) {
   for await (const record of records) yield map(record);
 }
@@ -210,12 +287,11 @@ export function createClickhouseAdapter(config = {}) {
   const options = connectionOptions(config);
   const maxConnections = Number(config.CLICKHOUSE_MAX_CONNECTIONS ?? 20);
   const reset = ['1', 'true'].includes(config.CLICKHOUSE_RESET);
-  let client;
+  let client; // driver: schema and bulk import
+  let queries; // keep-alive HTTP: everything per request
 
-  const select = async (query, params = {}) =>
-    (await client.query({ query, query_params: params, format: 'JSONEachRow' })).json();
-
-  const insert = (table, values) => client.insert({ table, values, format: 'JSONEachRow' });
+  const select = (sql, params) => queries.select(sql, params);
+  const insert = (table, rows) => queries.insert(table, rows);
 
   async function documentExists(did) {
     const rows = await select('SELECT 1 FROM documents FINAL WHERE DID = {did:UInt64} LIMIT 1', { did });
@@ -236,7 +312,7 @@ export function createClickhouseAdapter(config = {}) {
 
   // Grant changes on existing documents get a version after any earlier row.
   const writeGrant = (did, type, principalId, deleted) =>
-    client.command({ query: insertGrantSql, query_params: { did, type, id: principalId, deleted } });
+    queries.command(insertGrantSql, { did, type, id: principalId, deleted });
 
   async function findPage(principals, { limit, after, fields }) {
     if (after !== null && !storable(after)) return [];
@@ -261,7 +337,8 @@ export function createClickhouseAdapter(config = {}) {
     name: 'clickhouse',
 
     async init() {
-      const { createClient } = await import('@clickhouse/client');
+      const { createClient, parseError } = await import('@clickhouse/client');
+      queries = createHttpQueries(options, maxConnections, parseError);
       client = createClient({
         ...options,
         max_open_connections: maxConnections,
@@ -273,6 +350,7 @@ export function createClickhouseAdapter(config = {}) {
     },
 
     async close() {
+      queries?.close();
       await client?.close();
     },
 
@@ -280,14 +358,19 @@ export function createClickhouseAdapter(config = {}) {
       const [{ used }] = await select(`SELECT sum(total_rows) > 0 AS used FROM system.tables
         WHERE database = currentDatabase() AND name IN ('documents', 'acl_by_principal', 'memberships')`);
       if (used && !reset) throw new Error('importDataset needs an empty database (CLICKHOUSE_RESET=1 replaces the data)');
-      for (const table of tables) await client.command({ query: `TRUNCATE TABLE ${table}` });
+      // Recreated rather than truncated, so a reset also applies schema changes.
+      if (reset) {
+        for (const table of ['acl_mv', ...tables]) await client.command({ query: `DROP TABLE IF EXISTS ${table} SYNC` });
+        for (const query of schemaSql) await client.command({ query });
+      }
 
-      // One streaming INSERT per table; the server forms large blocks itself.
+      // One streaming INSERT per table through the driver; the server forms large blocks itself.
       const stream = (name, map) => Readable.from(mapRecords(readDataset(directory, name), map));
+      const bulkInsert = (table, values) => client.insert({ table, values, format: 'JSONEachRow' });
       await Promise.all([
-        insert('documents', stream('documents', document => document)),
-        insert('acl_by_principal', stream('acl', grant => grantRow(grant.document_id, grant.principal_type, grant.principal_id))),
-        insert('memberships', stream('memberships', ({ user_id, group_id }) => ({ user_id, group_id }))),
+        bulkInsert('documents', stream('documents', document => document)),
+        bulkInsert('acl_by_principal', stream('acl', grant => grantRow(grant.document_id, grant.principal_type, grant.principal_id))),
+        bulkInsert('memberships', stream('memberships', ({ user_id, group_id }) => ({ user_id, group_id }))),
       ]);
       // Benchmarks start from merged parts, where FINAL is cheapest.
       for (const table of tables) await client.command({ query: `OPTIMIZE TABLE ${table} FINAL` });
@@ -362,13 +445,10 @@ export function createClickhouseAdapter(config = {}) {
       const removed = [...before].filter(group => !after.has(group));
       const added = [...after].filter(group => !before.has(group));
       if (!removed.length && !added.length) return;
-      await client.command({
-        query: insertMembershipsSql,
-        query_params: {
-          user: userId,
-          groups: [...removed, ...added],
-          deleted: [...removed.map(() => 1), ...added.map(() => 0)],
-        },
+      await queries.command(insertMembershipsSql, {
+        user: userId,
+        groups: [...removed, ...added],
+        deleted: [...removed.map(() => 1), ...added.map(() => 0)],
       });
     },
 
