@@ -12,6 +12,7 @@
     "test:postgres": "node test/postgres.mjs",
     "bench": "node bench/run.mjs",
     "bench:compare": "node bench/compare.mjs",
+    "bench:all": "node bench/all.mjs",
     "bench:postgres": "node bench/run.mjs --adapter postgres,postgres-fanout-write"
   },
   "dependencies": {
