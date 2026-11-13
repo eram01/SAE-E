@@ -8,8 +8,11 @@
   "scripts": {
     "start": "node src/main.mjs",
     "import": "node src/import.mjs",
-    "test": "node --test test/api.test.mjs",
-    "test:postgres": "node test/postgres.mjs"
+    "test": "node --test test/api.test.mjs test/benchmark.test.mjs test/bench-runner.test.mjs",
+    "test:postgres": "node test/postgres.mjs",
+    "bench": "node bench/run.mjs",
+    "bench:compare": "node bench/compare.mjs",
+    "bench:all": "node bench/all.mjs"
   },
   "dependencies": {
     "@elastic/elasticsearch": "^8.19.2",

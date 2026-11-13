@@ -7,6 +7,7 @@ with ACLs, optimised for "find the documents a specific person can access".
 | --- | --- |
 | [`analyzation.md`](analyzation.md) | Problem analysis, data model options, open questions |
 | [`docs/PLAN.md`](docs/PLAN.md) | Work plan, roles, milestones, benchmark methodology |
+| [`docs/architecture.md`](docs/architecture.md) | Architecture proposal (draft for team discussion) |
 | [`script/`](script/README.md) | Synthetic dataset generator (shared input for all databases) |
 | [`api/`](api/README.md) | Node.js REST API with one adapter per database, contract tests |
 | `data/` | Generated datasets (not committed) |
