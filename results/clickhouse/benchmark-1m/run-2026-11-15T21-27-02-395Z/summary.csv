@@ -1,0 +1,21 @@
+adapter,scenario,operation,requests,p50_ms,p95_ms,p99_ms,mean_ms,max_ms,throughput_rps,errors
+clickhouse,S1,warm search,90,7.48,9.39,15.24,7.901,15.24,,
+clickhouse,S2,warm search,90,26.82,31.55,35.53,27.468,35.53,,
+clickhouse,S3,warm search,90,6.27,8.35,12.6,6.604,12.6,,
+clickhouse,S4,warm search,90,4.26,5.64,30.39,4.752,30.39,,
+clickhouse,S5,warm search,90,26.28,29.06,33.35,26.699,33.35,,
+clickhouse,S6a,warm search,90,4.09,4.79,5.29,4.141,5.29,,
+clickhouse,S6b,warm search,90,3.36,4.51,9.25,3.67,9.25,,
+clickhouse,S7,add,20,6.12,6.95,8.02,6.23,8.02,,
+clickhouse,S7,remove,20,6.46,7.03,16.41,6.984,16.41,,
+clickhouse,S8,add,20,7.69,9.21,12.42,7.731,12.42,,
+clickhouse,S8,remove,20,6.92,10.06,11.13,7.751,11.13,,
+clickhouse,S11,read,20,8.5,9.82,16.86,9.01,16.86,,
+clickhouse,S11,update,20,14.56,16.66,16.78,14.73,16.78,,
+clickhouse,S9,ingest,1180,7.918,11.138,15.326,8.466,34.011,118,0
+clickhouse,S10,10 clients (wall),2038,18.242,147.891,188.368,49.19,330.183,203.8,0
+clickhouse,S10,50 clients (wall),926,369.486,1293.457,1486.124,548.509,1939.27,92.6,0
+clickhouse,S10,100 clients (wall),1029,837.031,2305.709,2675.94,1015.827,3040.972,102.9,0
+clickhouse,S10,10 clients + ingest (wall),1460,66.135,185.433,256.266,68.782,279.147,146,0
+clickhouse,S10,50 clients + ingest (wall),897,369.123,1297.265,1572.143,568.965,1937.038,89.7,0
+clickhouse,S10,100 clients + ingest (wall),928,1015.236,2488.598,2860.491,1167.166,3319.637,92.8,0

@@ -1,0 +1,21 @@
+adapter,scenario,operation,requests,p50_ms,p95_ms,p99_ms,mean_ms,max_ms,throughput_rps,errors
+elasticsearch,S1,warm search,90,6.98,8.25,9.05,6.944,9.05,,
+elasticsearch,S2,warm search,90,4.89,6.92,10.56,5.109,10.56,,
+elasticsearch,S3,warm search,90,5.36,8.37,20.27,5.707,20.27,,
+elasticsearch,S4,warm search,90,2.74,4.03,4.66,2.878,4.66,,
+elasticsearch,S5,warm search,90,9.53,11.16,17.53,9.866,17.53,,
+elasticsearch,S6a,warm search,90,3.28,4.28,6.78,3.412,6.78,,
+elasticsearch,S6b,warm search,90,2.83,6.31,9.86,3.314,9.86,,
+elasticsearch,S7,add,20,938.74,1009.11,1012.6,924.582,1012.6,,
+elasticsearch,S7,remove,20,956.11,1008.42,1011.97,970.801,1011.97,,
+elasticsearch,S8,add,20,9.95,11.89,13.76,10.206,13.76,,
+elasticsearch,S8,remove,20,9.9,11.49,11.83,9.948,11.83,,
+elasticsearch,S11,read,20,1.08,2.07,14.95,1.881,14.95,,
+elasticsearch,S11,update,20,1.35,2.24,4.61,1.589,4.61,,
+elasticsearch,S9,ingest,11,1009.84,1014.582,1014.582,945.374,1014.582,1.1,0
+elasticsearch,S10,10 clients (wall),8383,4.982,54.587,68.069,11.843,87.075,838.3,0
+elasticsearch,S10,50 clients (wall),12362,23.474,85.702,94.189,40.267,168.912,1236.2,0
+elasticsearch,S10,100 clients (wall),15522,76.42,99.405,138.392,64.384,174.286,1552.2,0
+elasticsearch,S10,10 clients + ingest (wall),18479,3.632,14.588,26.228,5.355,35.77,1847.9,0
+elasticsearch,S10,50 clients + ingest (wall),14547,24.022,75.216,84.028,34.326,160.89,1454.7,0
+elasticsearch,S10,100 clients + ingest (wall),15896,75.544,93.768,100.647,62.885,157.328,1589.6,0

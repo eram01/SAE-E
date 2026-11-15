@@ -1,0 +1,21 @@
+adapter,scenario,operation,requests,p50_ms,p95_ms,p99_ms,mean_ms,max_ms,throughput_rps,errors
+postgres,S1,warm search,90,1.11,1.8,3.37,1.228,3.37,,
+postgres,S2,warm search,90,2.32,3.03,3.57,2.377,3.57,,
+postgres,S3,warm search,90,1.1,2.01,3.35,1.228,3.35,,
+postgres,S4,warm search,90,0.45,0.78,0.92,0.517,0.92,,
+postgres,S5,warm search,90,2.4,3.19,3.66,2.366,3.66,,
+postgres,S6a,warm search,90,0.93,1.48,15.14,1.173,15.14,,
+postgres,S6b,warm search,90,0.84,1.57,2.3,0.934,2.3,,
+postgres,S7,add,20,2.53,3.03,12.82,3.111,12.82,,
+postgres,S7,remove,20,2.62,3.03,3.06,2.609,3.06,,
+postgres,S8,add,20,3.7,4.33,4.59,3.776,4.59,,
+postgres,S8,remove,20,3.67,4.12,4.15,3.801,4.15,,
+postgres,S11,read,20,0.43,0.95,1.35,0.535,1.35,,
+postgres,S11,update,20,2.43,3.39,3.64,2.581,3.64,,
+postgres,S9,ingest,2399,3.704,6.4,9.257,4.162,22.21,239.9,0
+postgres,S10,10 clients (wall),39644,2.376,4.18,4.981,2.478,33.963,3964.4,0
+postgres,S10,50 clients (wall),33448,11.924,41.63,63.568,14.878,111.676,3344.8,0
+postgres,S10,100 clients (wall),25124,27.02,95.898,155.536,39.876,209.656,2512.4,0
+postgres,S10,10 clients + ingest (wall),39585,2.352,4.262,5.126,2.491,42.317,3958.5,0
+postgres,S10,50 clients + ingest (wall),34688,11.847,39.971,51.966,14.338,92.502,3468.8,0
+postgres,S10,100 clients + ingest (wall),23877,26.698,97.237,163.688,41.78,262.166,2387.7,0
