@@ -19,9 +19,8 @@
     "@clickhouse/client": "^1.24.1",
     "@elastic/elasticsearch": "^8.19.2",
     "@opensearch-project/opensearch": "^3.9.0",
+    "cassandra-driver": "^4.10.0",
     "pg": "^8.23.1",
-    "pg-copy-streams": "^7.0.0",
-    "bench:all": "node bench/all.mjs"
-    "cassandra-driver": "^4.10.0"
+    "pg-copy-streams": "^7.0.0"
   }
 }
