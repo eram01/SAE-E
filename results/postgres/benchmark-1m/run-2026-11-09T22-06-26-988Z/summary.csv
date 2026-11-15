@@ -1,0 +1,41 @@
+adapter,scenario,operation,requests,p50_ms,p95_ms,p99_ms,mean_ms,max_ms,throughput_rps,errors
+postgres,S1,warm search,90,3.57,8.11,15.58,4.204,15.58,,
+postgres,S2,warm search,90,5.05,15.06,54.11,6.649,54.11,,
+postgres,S3,warm search,90,3.13,7.94,17.95,3.869,17.95,,
+postgres,S4,warm search,90,1.46,2.84,3.62,1.567,3.62,,
+postgres,S5,warm search,90,4.86,15.83,20.21,6.287,20.21,,
+postgres,S6a,warm search,90,3.12,12.85,20.85,4.437,20.85,,
+postgres,S6b,warm search,90,3.04,10.1,34.19,4.197,34.19,,
+postgres,S7,add,20,4.29,13.26,16.14,6.211,16.14,,
+postgres,S7,remove,20,3.64,8.46,9.44,4.729,9.44,,
+postgres,S8,add,20,8.49,25.32,27.85,11.519,27.85,,
+postgres,S8,remove,20,7.88,19.8,20.33,10.125,20.33,,
+postgres,S11,read,20,2.02,4.56,6.9,2.277,6.9,,
+postgres,S11,update,20,3.81,5.8,5.96,4.004,5.96,,
+postgres,S9,ingest,791,7.234,44.516,64.001,12.596,110.105,79.1,0
+postgres,S10,10 clients (wall),5389,15.572,35.58,49.214,17.874,170.39,538.9,0
+postgres,S10,50 clients (wall),6333,77.956,122.967,165.737,76.603,482.186,633.3,0
+postgres,S10,100 clients (wall),6979,143.973,210.486,246.326,139.04,964.994,697.9,0
+postgres,S10,10 clients + ingest (wall),6628,12.097,31.191,39.522,14.581,164.064,662.8,0
+postgres,S10,50 clients + ingest (wall),7785,63.702,101.887,138.915,62.446,341.891,778.5,0
+postgres,S10,100 clients + ingest (wall),7832,122.132,215.074,247.875,124.073,633.698,783.2,0
+postgres-fanout-write,S1,warm search,90,3.52,10.87,17.88,4.721,17.88,,
+postgres-fanout-write,S2,warm search,90,3.68,10.18,24.14,4.91,24.14,,
+postgres-fanout-write,S3,warm search,90,2.93,7.88,30.27,3.899,30.27,,
+postgres-fanout-write,S4,warm search,90,1.56,3.96,7.88,1.855,7.88,,
+postgres-fanout-write,S5,warm search,90,3.19,11.7,22.46,4.265,22.46,,
+postgres-fanout-write,S6a,warm search,90,3.19,7.42,24.14,4.183,24.14,,
+postgres-fanout-write,S6b,warm search,90,3.61,10.77,13.22,4.357,13.22,,
+postgres-fanout-write,S7,add,20,9.61,20.03,30.59,11.933,30.59,,
+postgres-fanout-write,S7,remove,20,10.2,13.82,20.68,10.748,20.68,,
+postgres-fanout-write,S8,add,20,12.61,21.57,26.18,13.934,26.18,,
+postgres-fanout-write,S8,remove,20,35.91,60.21,470.48,60.657,470.48,,
+postgres-fanout-write,S11,read,20,1.45,6.72,8.56,2.558,8.56,,
+postgres-fanout-write,S11,update,20,3,8.52,14.24,4.365,14.24,,
+postgres-fanout-write,S9,ingest,1008,7.111,22.855,40.384,9.907,69.866,100.8,0
+postgres-fanout-write,S10,10 clients (wall),6193,12.713,33.245,44.23,15.583,164.527,619.3,0
+postgres-fanout-write,S10,50 clients (wall),6873,71.65,119.114,154.106,70.809,333.859,687.3,0
+postgres-fanout-write,S10,100 clients (wall),6767,143.141,230.048,326.533,142.699,1112.423,676.7,0
+postgres-fanout-write,S10,10 clients + ingest (wall),6214,14.154,31.979,38.571,15.591,159.952,621.4,0
+postgres-fanout-write,S10,50 clients + ingest (wall),7397,67.101,107.934,132.226,65.837,310.382,739.7,0
+postgres-fanout-write,S10,100 clients + ingest (wall),8125,123.138,185.65,219.064,119.726,868.122,812.5,0
