@@ -45,6 +45,7 @@ const factories = {
   'postgres-fanout-write': config => createPostgresAdapter(config, 'fanout-write'),
   cassandra: createCassandraAdapter,
   elasticsearch: createElasticsearchAdapter,
+  opensearch: config => createElasticsearchAdapter(config, 'opensearch'),
   clickhouse: createClickhouseAdapter,
 };
 
