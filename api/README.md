@@ -53,7 +53,7 @@ curl "localhost:3000/users/u00000001/documents?limit=100&after=4711"
 | File | Database | Status |
 | --- | --- | --- |
 | `src/adapters/memory.mjs` | In-memory reference | Done; defines correct results |
-| `src/adapters/postgres.mjs` | PostgreSQL | Stub (501) |
+| `src/adapters/postgres.mjs` | PostgreSQL: `postgres` (fan-out on read), `postgres-fanout-write` (hybrid) | Done (`npm run test:postgres`), see [`docker/postgres`](../docker/postgres/README.md) |
 | `src/adapters/cassandra.mjs` | Cassandra / ScyllaDB | Stub (501) |
 | `src/adapters/elasticsearch.mjs` | Elasticsearch / OpenSearch | Stub (501) |
 | `src/adapters/clickhouse.mjs` | ClickHouse | Done: fan-out on read (`CLICKHOUSE_URL`, `CLICKHOUSE_RESET=1` for tests) |

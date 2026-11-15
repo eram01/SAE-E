@@ -1,0 +1,222 @@
+# PostgreSQL (approach A)
+
+Design note for the two PostgreSQL adapters in
+[`api/src/adapters/postgres.mjs`](../../api/src/adapters/postgres.mjs):
+
+| Adapter | Variant | Schema |
+| --- | --- | --- |
+| `postgres` | fan-out on read: group grants are resolved at query time | `public` |
+| `postgres-fanout-write` | hybrid fan-out on write: direct grants and small groups precomputed per user | `fanout_write` |
+
+Each variant has its own schema, so both can be imported into `sare_bench`
+and `sare_test` side by side.
+The container itself is the `postgres` profile of the root
+[`compose.yaml`](../../compose.yaml), see [`docker/README.md`](../README.md);
+server settings are in [`postgresql.conf`](postgresql.conf).
+
+## Run
+
+From the repository root:
+
+```sh
+docker compose --profile postgres up -d
+cd api
+npm install
+
+# contract tests for both variants: always database sare_test, data replaced each run
+npm run test:postgres
+npm run test:postgres -- postgres-fanout-write   # one variant only
+
+# benchmark database sare_bench (the adapters' default)
+ADAPTER=postgres npm run import -- ../data/benchmark-1m
+ADAPTER=postgres-fanout-write npm run import -- ../data/benchmark-1m
+ADAPTER=postgres npm start
+```
+
+PowerShell: `$env:ADAPTER = 'postgres'` before `npm run import` / `npm start`.
+
+- `test:postgres` reads `PG_USER`, `PG_PASSWORD`, `PG_PORT` from the root
+  `.env` and ignores `PG_URL`, so it cannot reset `sare_bench` by accident.
+- `npm start` / `npm run import` do not read `.env`. If you changed `PG_PORT`
+  (e.g. to 5433 because a local PostgreSQL already uses 5432), set it or
+  `PG_URL` in the shell as well.
+- The importer refuses to load into non-empty tables. To reload a variant in
+  `sare_bench`, drop its schema (`public` for `postgres`):
+
+  ```sh
+  docker compose exec postgres psql -U sare -d sare_bench -c "DROP SCHEMA fanout_write CASCADE"
+  ```
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PG_URL` | `postgres://sare:sare@localhost:5432/sare_bench` | Adapter connection; the default is built from `PG_USER`, `PG_PASSWORD`, `PG_PORT` |
+| `PG_SCHEMA` | `public` / `fanout_write` | Schema of the variant |
+| `PG_PARTITIONS` | `16` | Hash partitions of `acl` (and `user_documents`); `0` = unpartitioned. Applies when the tables are created |
+| `PG_FANOUT_MAX_MEMBERS` | `50` | `postgres-fanout-write`: largest group (by members at import) that is precomputed |
+| `PG_POOL_SIZE` | `20` | Adapter connection pool size |
+| `PG_RESET` | unset | `1` lets `importDataset` replace existing data (set by `test:postgres`) |
+| `PG_TEST_URL` | `.../sare_test` | Database used by `test:postgres` |
+
+## Schema (variant: fan-out on read)
+
+```sql
+documents   (did bigint PRIMARY KEY, doc jsonb)            -- whole DOCMETA record
+acl         (principal_key text, did bigint,               -- 'user:u00000001', 'group:g00000002'
+             PRIMARY KEY (principal_key, did))             -- inverted index, PARTITION BY HASH (principal_key)
+             + UNIQUE INDEX (did, principal_key)           -- a document's ACL
+memberships (user_id text, group_id text, PRIMARY KEY (user_id, group_id))
+```
+
+- One `acl` table serves both directions; the primary key is the inverted
+  index `principal → DIDs`, the second index answers `GET /documents/:did/acl`.
+  Both are index-only scans.
+- Metadata is one `jsonb` column: the API reads and writes whole records and
+  no query filters on metadata yet. Typed columns become worth it once
+  filters or sorting on metadata are required (mentor question 4).
+
+## Main query
+
+```sql
+WITH keys(key) AS (
+  SELECT 'user:' || $1 UNION ALL
+  SELECT 'group:' || group_id FROM memberships WHERE user_id = $1),
+page AS (
+  SELECT DISTINCT a.did FROM keys CROSS JOIN LATERAL (
+    SELECT did FROM acl WHERE principal_key = keys.key AND did > $after
+    ORDER BY did LIMIT $limit) a
+  ORDER BY a.did LIMIT $limit)
+SELECT d.doc FROM page JOIN documents d USING (did) ORDER BY page.did;
+```
+
+The obvious `WHERE principal_key = ANY($keys) ORDER BY did LIMIT n` must read
+**every** grant of every key before sorting. For the org-wide group that is
+~28 M rows at 1.4 B documents. The `LATERAL ... LIMIT` form reads at most
+`limit` index entries per key, so a page costs `O(keys × limit)` regardless
+of group size: about 3,100 entries for a heavy user with 31 keys. Deep paging
+(S5) has the same cost because `after` is a key-range condition. Each lateral
+probe touches exactly one partition (runtime pruning).
+
+Hot queries are named prepared statements, so after a few executions
+PostgreSQL reuses a generic plan. Without them, planning took ~2 ms per
+search with 16 partitions, more than the execution itself.
+
+## Import
+
+`importDataset` recreates the (empty) tables without indexes, streams the
+three datasets in parallel with `COPY ... FROM STDIN`, then builds the
+indexes in parallel and runs `VACUUM (ANALYZE)`. The VACUUM sets the
+visibility map, so searches are index-only scans without heap fetches.
+
+## First measurements (benchmark-1m)
+
+Laptop, Windows 11 + Docker Desktop, PostgreSQL 17.5 with the committed
+`postgresql.conf`, limits 4 CPU / 8 GB, warm cache. Not yet a benchmark run:
+30 sequential requests per row. "API" is the `Server-Timing` header (adapter
+plus driver plus the Docker Desktop network hop); "DB" is the mean execution
+time in `pg_stat_statements`.
+
+| | Value |
+| --- | --- |
+| Import (1 M documents, 3 M grants, ~30 k memberships) | 87 s (58 s in an earlier run on the same laptop) |
+| Storage: documents / acl / whole database | 798 MB / 386 MB / 1.2 GB |
+
+| Scenario | Request | API p50 | API min |
+| --- | --- | ---: | ---: |
+| S1 | typical user `u00005005`, first 100 | 5.6 ms | 2.5 ms |
+| S2 | heavy user `u00000001` (31 keys), first 100 | 8.3 ms | 4.0 ms |
+| S4 | empty user `u00010000` | 4.5 ms | 2.1 ms |
+| S5 | heavy user, `after=900000` | 8.4 ms | 4.3 ms |
+| S6 | org-wide group `g00000001` | 6.6 ms | 2.7 ms |
+| S6 | largest regular group `g00000002` | 6.4 ms | 2.3 ms |
+
+The database executes the user searches in 0.5–1.6 ms on average and the
+group search in 1.0 ms, with zero planning time. Most of the API time and
+almost all of the variance come from outside PostgreSQL. Run the real
+benchmark on Linux or on the benchmark machine, and report percentiles.
+
+## Variant 2: hybrid fan-out on write (`postgres-fanout-write`)
+
+Same tables as above, plus:
+
+```sql
+fanout_groups  (group_id text PRIMARY KEY)                  -- groups precomputed at import
+user_documents (user_id text, did bigint,                   -- PARTITION BY HASH (user_id)
+                PRIMARY KEY (user_id, did))                 -- direct grants + fanout-group grants
+```
+
+**Why hybrid.** Fully precomputing access is not feasible with this skew. In
+benchmark-1m, the org-wide group has 9,999 members and the largest regular
+group (`g00000002`) has 1,368 members and 289 k grants. Expanding every group
+would create **896 M rows for 1 M documents**, about 1.25 trillion at 1.4 B.
+Rows per maximum group size (`PG_FANOUT_MAX_MEMBERS`):
+
+| Max members | Precomputed groups | Groups on read | `user_documents` rows |
+| ---: | ---: | ---: | ---: |
+| 10 | 94 | 906 | 0.4 M + 0.6 M direct |
+| 25 | 908 | 92 | 12.5 M + direct |
+| **50 (default)** | 964 | 36 | **23.3 M** in total |
+| 100 | 982 | 18 | 38.8 M + direct |
+| 1,000 | 998 | 2 | 301 M + direct |
+| all | 1,000 | 0 | 896 M + direct |
+
+**Search** reads at most `limit` DIDs from `user_documents` (one range scan)
+plus `limit` from each large group of the user, and merges them as in
+variant 1. The heavy user `u00000001` drops from 31 sources to 12 (11 large
+groups). The typical user `u00005005` drops from 4 to 2, but one of them is
+the org-wide group.
+
+**Writes** keep `user_documents` exact without reference counts:
+
+- A grant added to a document, or a document created, inserts the rows its
+  grants imply (`ON CONFLICT DO NOTHING`).
+- Removing a grant deletes rows only for the grantee, or for the members of a
+  precomputed group, and only where no other precomputed path to the
+  document is left.
+- A membership change applies only the difference: the documents of added
+  precomputed groups are inserted, those of removed groups are deleted unless
+  another path remains.
+- Which groups are precomputed is decided at import and then kept. A
+  precomputed group that grows stays precomputed; a group first seen later is
+  resolved on read. Results stay correct either way; only the cost moves.
+
+The contract test `access through several paths survives removing one of
+them` covers these rules. All tests pass with `PG_FANOUT_MAX_MEMBERS` 0,
+50 and 100000, and with `PG_PARTITIONS=0`.
+
+### Comparison on benchmark-1m
+
+Same laptop and setup as above. Search times are the median database
+execution time over 9 runs (`EXPLAIN ANALYZE`, first page of 100). Write
+times are the API's `Server-Timing` over 5 runs.
+
+| | Fan-out on read | Hybrid fan-out on write |
+| --- | ---: | ---: |
+| Import | 87 s | 142 s |
+| Storage (schema) | 1.2 GB | 3.25 GB (`user_documents` 2.1 GB) |
+| S1 typical user | 0.74 ms | 0.63 ms |
+| S2 heavy user | 2.22 ms | 1.13 ms |
+| S4 empty user | 0.07 ms | 0.08 ms |
+| S5 heavy user, `after=900000` | 2.60 ms | 1.07 ms |
+| S7 add / remove a small-group grant | 4–8 / 3–5 ms | 12–37 / 12–20 ms |
+| S8 add 3 small groups to a user | 12–24 ms | 25–32 ms |
+| S8 remove those 3 groups | 9–21 ms | 68–97 ms |
+
+Precomputing halves the heavy-user search but costs 2.7× the storage, 1.6×
+the import time and several times slower writes. Both variants are already
+in the low milliseconds at 1 M documents. Whether the difference matters
+depends on how they scale at 10 M and 100 M, and on how often ACLs and
+memberships change (mentor question 3).
+
+## Known limits and next variants
+
+- Revocation and membership changes are immediate (S7, S8): a grant is one
+  row, and memberships are resolved on every query.
+- A user with very many groups multiplies the per-key probes. The hybrid
+  variant removes the small groups from that count, but not the large ones.
+- `pg_roaringbitmap` per principal is the third candidate variant; it needs a
+  custom image (`docker/postgres/Dockerfile`, see [`docker/README.md`](../README.md)).
+- Sorting or filtering by metadata (not by DID) breaks the per-key `LIMIT`
+  trick and needs a different plan.
+- `COPY` still writes WAL because the tables are created in a separate
+  transaction; creating and loading them in one transaction would let
+  `wal_level = minimal` skip it and probably speed up the import.

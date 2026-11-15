@@ -128,6 +128,35 @@ test('changing memberships changes access', async () => {
   assert.deepEqual(await allDocumentIds(`/users/${user}/documents`), []);
 });
 
+test('access through several paths survives removing one of them', async () => {
+  const user = manifest.benchmark_principals.empty_user;
+  const group = manifest.benchmark_principals.smallest_group;
+  const groupDocuments = [...expected.documentsByPrincipal.get(`group:${group}`)].sort(compareIds);
+  const did = groupDocuments[0];
+  await api('PUT', `/users/${user}/groups`, { group_ids: [group] });
+  assert.equal((await api('POST', `/documents/${did}/acl`, { principal_type: 'user', principal_id: user })).status, 201);
+  assert.deepEqual(await allDocumentIds(`/users/${user}/documents`), groupDocuments);
+  // Direct grant gone, the group still grants the document.
+  assert.equal((await api('DELETE', `/documents/${did}/acl/user/${user}`)).status, 204);
+  assert.deepEqual(await allDocumentIds(`/users/${user}/documents`), groupDocuments);
+  // Membership gone, the direct grant still grants the document.
+  await api('POST', `/documents/${did}/acl`, { principal_type: 'user', principal_id: user });
+  await api('PUT', `/users/${user}/groups`, { group_ids: [] });
+  assert.deepEqual(await allDocumentIds(`/users/${user}/documents`), [did]);
+  // A new grant to the group reaches its members; removing it takes access away.
+  await api('PUT', `/users/${user}/groups`, { group_ids: [group] });
+  const extra = '6';
+  if (!groupDocuments.includes(extra)) {
+    assert.equal((await api('POST', `/documents/${extra}/acl`, { principal_type: 'group', principal_id: group })).status, 201);
+    assert.ok((await allDocumentIds(`/users/${user}/documents`)).includes(extra));
+    assert.equal((await api('DELETE', `/documents/${extra}/acl/group/${group}`)).status, 204);
+  }
+  assert.deepEqual(await allDocumentIds(`/users/${user}/documents`), groupDocuments);
+  await api('DELETE', `/documents/${did}/acl/user/${user}`);
+  await api('PUT', `/users/${user}/groups`, { group_ids: [] });
+  assert.deepEqual(await allDocumentIds(`/users/${user}/documents`), []);
+});
+
 test('documents can be created, read and updated', async () => {
   const user = manifest.benchmark_principals.empty_user;
   const document = { DID: '999999', XNAZEVDOKUMENTU: 'New document', XTYPDOKUMENTU: 'invoice' };

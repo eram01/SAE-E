@@ -1,5 +1,5 @@
 // Starts the REST API. Environment:
-//   ADAPTER  memory | postgres | cassandra | elasticsearch | clickhouse (default memory)
+//   ADAPTER  memory | postgres | postgres-fanout-write | cassandra | elasticsearch | clickhouse (default memory)
 //   PORT     HTTP port (default 3000)
 //   DATASET  generator output to load on start (memory adapter only)
 //   API_WORKERS  processes sharing the port (default 1). One Node.js process

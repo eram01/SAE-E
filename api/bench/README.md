@@ -13,6 +13,7 @@ bench/http.mjs                API process, request timing, summaries
 bench/load-worker.mjs         worker thread generating S10 search load
 bench/metrics.mjs             percentiles
 bench/compare.mjs             Markdown comparison of results
+bench/all.mjs                 full benchmark: every database in turn, then the comparison
 bench/databases/<db>.mjs      hooks: namespace, import env, storage, version
 ```
 
@@ -45,6 +46,34 @@ npm run bench:compare -- ../results/postgres ../results/cassandra
 
 The root `.env` is loaded, so `PG_PORT` and similar settings apply. A full
 run of one adapter takes roughly 2–3 minutes plus the import.
+
+## Full benchmark
+
+For the final comparison, all databases must be measured on one machine with
+the same options:
+
+```sh
+cd api
+npm run bench:all                              # every database with a hooks file
+npm run bench:all -- --databases postgres,clickhouse
+npm run bench:all -- --dataset ../data/benchmark-10m --reset
+```
+
+It works through the databases one after another:
+
+1. Stops every database container, so only one database uses the machine.
+2. Starts the profile and waits until it is healthy and init containers
+   (keyspaces) have finished.
+3. Runs `bench/run.mjs` for all adapters in the hooks file.
+4. Stops the profile again.
+
+At the end it writes the comparison of exactly these runs to
+`results/comparison/<dataset>-<time>.md`. A failing database is reported and
+the next one still runs. It refuses to start from a working tree with
+uncommitted changes unless `--allow-dirty` is given. Other options
+(`--reset`, `--skip-import`, `--dataset`, ...) are passed to every run, and
+`--dry-run` lists what would run. Elasticsearch and OpenSearch, and Cassandra
+and Scylla, share ports, which is fine because only one profile runs at a time.
 
 ## Scenarios
 
@@ -119,6 +148,7 @@ Copy [`databases/memory.mjs`](databases/memory.mjs) to
 | --- | --- |
 | `adapters` | `ADAPTER` names this file covers, e.g. `['cassandra']` |
 | `service` | Docker Compose service restarted for cold runs (`null` disables them) |
+| `profile` | Optional: Compose profile started by `bench:all`, if it differs from `service` |
 | `importInApi` | `false` for databases: data is loaded with `npm run import` |
 | `namespace(adapter)` | Where benchmark data goes (schema, keyspace, index prefix), separate from tests |
 | `env(adapter, { namespace, reset, dataset })` | Environment variables for the import and the API |

@@ -9,10 +9,16 @@
     "start": "node src/main.mjs",
     "import": "node src/import.mjs",
     "test": "node --test test/api.test.mjs test/benchmark.test.mjs test/bench-runner.test.mjs",
+    "test:postgres": "node test/postgres.mjs",
     "bench": "node bench/run.mjs",
-    "bench:compare": "node bench/compare.mjs"
+    "bench:compare": "node bench/compare.mjs",
+    "bench:all": "node bench/all.mjs"
   },
   "dependencies": {
     "@clickhouse/client": "^1.24.1"
+    "@elastic/elasticsearch": "^8.19.2",
+    "@opensearch-project/opensearch": "^3.9.0",
+    "pg": "^8.23.1",
+    "pg-copy-streams": "^7.0.0"
   }
 }
