@@ -46,7 +46,7 @@ export function createCassandraAdapter(config = process.env) {
         protocolOptions: { port: 9042 },
         queryOptions: { consistency: cassandra.types.consistencies.localQuorum },
         socketOptions: { 
-            readTimeout: 60000 // Prodlouží timeout na 60 vteřin (výchozí je 12s)
+            readTimeout: 60000 // Extends the timeout to 60 seconds (default is 12s)
         },
         pooling: {
             coreConnectionsPerHost: {
