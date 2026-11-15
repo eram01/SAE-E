@@ -21,6 +21,8 @@ On Windows PowerShell set variables first, e.g. `$env:ADAPTER = 'postgres'`.
 ## Environment
 
 CASSANDRA_RESET - (Cassandra adapter only). Set to 1 to drop and recreate table data on adapter initialization. DANGER: Use only for data import (`src/import.mjs`) or tests. Do not use when starting the API server, as it will truncate all data.
+Benchmarks: `npm run bench -- --adapter <name>` runs the shared scenarios
+S1–S11 for any adapter, see [`bench/README.md`](bench/README.md).
 
 ## Endpoints
 
@@ -57,7 +59,7 @@ curl "localhost:3000/users/u00000001/documents?limit=100&after=4711"
 | `src/adapters/postgres.mjs` | PostgreSQL | **Done** |
 | `src/adapters/cassandra.mjs` | Cassandra / ScyllaDB | Stub (501) |
 | `src/adapters/elasticsearch.mjs` | Elasticsearch / OpenSearch | Stub (501) |
-| `src/adapters/clickhouse.mjs` | ClickHouse | Stub (501), optional |
+| `src/adapters/clickhouse.mjs` | ClickHouse | Done: fan-out on read (`CLICKHOUSE_URL`, `CLICKHOUSE_RESET=1` for tests) |
 
 The contract is documented in [`src/adapters/index.mjs`](src/adapters/index.mjs);
 each stub's header suggests a starting schema. To implement one:

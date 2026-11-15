@@ -42,8 +42,10 @@ export const adapterMethods = [
 const factories = {
   memory: createMemoryAdapter,
   postgres: createPostgresAdapter,
+  'postgres-fanout-write': config => createPostgresAdapter(config, 'fanout-write'),
   cassandra: createCassandraAdapter,
   elasticsearch: createElasticsearchAdapter,
+  opensearch: config => createElasticsearchAdapter(config, 'opensearch'),
   clickhouse: createClickhouseAdapter,
 };
 
