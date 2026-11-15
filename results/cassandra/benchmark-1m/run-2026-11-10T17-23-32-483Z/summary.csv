@@ -1,0 +1,21 @@
+adapter,scenario,operation,requests,p50_ms,p95_ms,p99_ms,mean_ms,max_ms,throughput_rps,errors
+cassandra,S1,warm search,90,128.79,175.03,373.34,133.179,373.34,,
+cassandra,S2,warm search,90,280.97,372.82,399.92,291.582,399.92,,
+cassandra,S3,warm search,90,84.75,99.43,156.17,87.139,156.17,,
+cassandra,S4,warm search,90,61.85,77.54,111.5,64.274,111.5,,
+cassandra,S5,warm search,90,260.18,340.52,405.99,267.973,405.99,,
+cassandra,S6a,warm search,90,87.87,102.83,154.72,90.61,154.72,,
+cassandra,S6b,warm search,90,87.9,105.05,181.44,90.631,181.44,,
+cassandra,S7,add,20,3.75,4.76,8.01,4.046,8.01,,
+cassandra,S7,remove,20,4.85,6.22,14.4,5.359,14.4,,
+cassandra,S8,add,20,5.03,6.3,7.62,5.271,7.62,,
+cassandra,S8,remove,20,5.49,7.38,9.05,5.652,9.05,,
+cassandra,S11,read,20,1.35,1.7,2.13,1.387,2.13,,
+cassandra,S11,update,20,7.28,8.47,13.8,7.595,13.8,,
+cassandra,S9,ingest,2084,4.631,6.08,8.243,4.773,12.355,208.4,0
+cassandra,S10,10 clients (wall),141,657.917,1473.155,1908.451,727.363,1909.555,14.1,0
+cassandra,S10,50 clients (wall),177,2914.759,7051.133,7940.607,3009.485,8347.995,17.7,0
+cassandra,S10,100 clients (wall),176,6073.803,11829.28,12964.908,6939.106,12965.022,17.6,0
+cassandra,S10,10 clients + ingest (wall),146,650.4,1533.805,1793.483,705.388,1855.02,14.6,0
+cassandra,S10,50 clients + ingest (wall),182,2832.943,4754.94,5375.413,2957.042,5427.833,18.2,0
+cassandra,S10,100 clients + ingest (wall),168,6044.61,10031.231,11767.819,6326.464,11784.31,16.8,0

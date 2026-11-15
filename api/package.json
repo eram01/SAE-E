@@ -22,5 +22,6 @@
     "pg": "^8.23.1",
     "pg-copy-streams": "^7.0.0",
     "bench:all": "node bench/all.mjs"
+    "cassandra-driver": "^4.10.0"
   }
 }
