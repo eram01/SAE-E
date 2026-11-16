@@ -5,13 +5,16 @@ with ACLs, optimised for "find the documents a specific person can access".
 
 | Path | Content |
 | --- | --- |
-| [`analyzation.md`](analyzation.md) | Problem analysis, data model options, open questions |
-| [`docs/PLAN.md`](docs/PLAN.md) | Work plan, roles, milestones, benchmark methodology |
-| [`docs/architecture.md`](docs/architecture.md) | Architecture proposal (draft for team discussion) |
+| [`docs/analysis.md`](docs/analysis.md) | **Results**: comparison of the databases, findings, preliminary recommendation |
+| [`docs/architecture.md`](docs/architecture.md) | Architecture: views, quality requirements, decisions (ADRs) |
+| [`docs/PLAN.md`](docs/PLAN.md) | Original work plan, roles, benchmark methodology |
+| [`results/`](results/README.md) | Benchmark results; which runs are final |
 | [`script/`](script/README.md) | Synthetic dataset generator (shared input for all databases) |
 | [`api/`](api/README.md) | Node.js REST API with one adapter per database, contract tests |
+| [`compose.yaml`](compose.yaml), [`docker/`](docker/README.md) | Docker setup: one Compose profile per database, shared limits and config; per-database notes in `docker/<db>/README.md` |
+| [`docs/CASSANDRA_ANALYSIS.md`](docs/CASSANDRA_ANALYSIS.md) | Cassandra notes |
+| [`docs/archive/`](docs/archive/) | Superseded documents (initial analysis, early notes) |
 | `data/` | Generated datasets (not committed) |
-| [`compose.yaml`](compose.yaml), [`docker/`](docker/README.md) | Docker setup: one Compose profile per database, shared limits and config |
 
 ## Quick start
 
@@ -23,6 +26,15 @@ cd api
 npm test
 DATASET=../data/benchmark-1m npm start
 curl "localhost:3000/users/u00000001/documents?limit=10"
+```
+
+To benchmark every database on one machine (Docker required), see
+[`api/bench/README.md`](api/bench/README.md):
+
+```sh
+cd api
+npm install
+npm run bench:all -- --reset
 ```
 
 Generated JSONL is an interchange format: each adapter imports the same base

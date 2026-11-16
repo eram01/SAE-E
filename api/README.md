@@ -58,8 +58,8 @@ curl "localhost:3000/users/u00000001/documents?limit=100&after=4711"
 | --- | --- |---------------------------------------------------------------------------------------|
 | `src/adapters/memory.mjs` | In-memory reference | Done; defines correct results                                                         |
 | `src/adapters/postgres.mjs` | PostgreSQL: `postgres` (fan-out on read), `postgres-fanout-write` (hybrid) | Done (`npm run test:postgres`), see [`docker/postgres`](../docker/postgres/README.md) |
-| `src/adapters/cassandra.mjs` | Cassandra / ScyllaDB | Done                                                                                  |
-| `src/adapters/elasticsearch.mjs` | Elasticsearch / OpenSearch | Done                                                                                  |
+| `src/adapters/cassandra.mjs` | Cassandra / ScyllaDB | Done, see [`docs/CASSANDRA_ANALYSIS.md`](../docs/CASSANDRA_ANALYSIS.md) |
+| `src/adapters/elasticsearch.mjs` | Elasticsearch / OpenSearch: `elasticsearch`, `opensearch` | Done, see [`docker/elasticsearch`](../docker/elasticsearch/README.md) |
 | `src/adapters/clickhouse.mjs` | ClickHouse | Done: fan-out on read (`CLICKHOUSE_URL`, `CLICKHOUSE_RESET=1` for tests)              |
 
 The contract is documented in [`src/adapters/index.mjs`](src/adapters/index.mjs);

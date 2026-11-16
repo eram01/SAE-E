@@ -1,9 +1,14 @@
+> **Status 2026-11-16:** this is the original plan. Deliverables 1–2 are done
+> for four databases; deliverable 3 is done for 1 M documents
+> ([`analysis.md`](analysis.md)); 10 M and 100 M and the final report are open.
+> The architecture is in [`architecture.md`](architecture.md).
+
 ## Goal and deliverables
 
 Recommend a storage solution for 1.4+ billion append-mostly document records
 with ACLs, backed by measurements. Deliverables:
 
-1. Data model designs for 3-4 database approaches (see [`analyzation.md`](../analyzation.md)).
+1. Data model designs for 3-4 database approaches (see [`architecture.md`](architecture.md); initial analysis in [`archive/initial-analysis.md`](archive/initial-analysis.md)).
 2. Working implementations behind one REST API ([`api/`](../api/README.md)).
 3. Benchmark results on identical datasets of 1M, 10M and 100M documents,
    with extrapolation to 1.4 billion.

@@ -46,9 +46,10 @@ of work.
 
 ## 3. Quality requirements
 
-The targets are proposals until the client confirms them. All evidence so far
-comes from runs on a laptop with 1 M documents, so it shows direction, not
-whether a target is met at full scale.
+The targets are proposals until the client confirms them. The evidence comes
+from the final run of all four databases on one machine with 1 M documents
+(2026-11-15, [`analysis.md`](analysis.md)). It shows direction, not whether a
+target is met at full scale.
 
 All databases are measured with the shared benchmark in
 [`api/bench/`](../api/bench/README.md). It runs scenarios S1–S11 from
@@ -58,14 +59,14 @@ quality scenarios below can be compared across databases with
 
 | ID | Quality | Scenario | Proposed target | Evidence so far |
 | --- | --- | --- | --- | --- |
-| Q1 | Performance | A user requests the first page of 100 results | p50 < 1 s, p95 < 2 s, p99 < 5 s at 1.4 B documents | PostgreSQL at 1 M: API p95 of 2.8–15.8 ms for one client (read variant); 100 clients: ~700 searches/s, client p95 ~210 ms. No data at 10 M or above |
-| Q2 | Performance under skew | A user in many groups, or behind an org-wide group | Same as Q1 | PostgreSQL at 1 M: heavy user p95 15.1 ms, org-wide-only user p95 7.9 ms |
-| Q3 | Security | A permission is removed | Deadline to be set by the client | PostgreSQL: removed grant gone from search after ~10 ms (S7), removed memberships after ~12 ms (S8), including the API round trips. Other databases: not yet measured |
+| Q1 | Performance | A user requests the first page of 100 results | p50 < 1 s, p95 < 2 s, p99 < 5 s at 1.4 B documents | At 1 M, S1 p95 for one client: PostgreSQL 1.8 ms, Elasticsearch 8.3 ms, ClickHouse 9.4 ms, Cassandra 129 ms. At 100 clients: PostgreSQL 2 512 searches/s (client p95 96 ms), Elasticsearch 1 552/s (99 ms), ClickHouse 103/s (2.3 s), Cassandra 42/s (4.1 s). No data at 10 M or above on the shared machine |
+| Q2 | Performance under skew | A user in many groups, or behind an org-wide group | Same as Q1 | Heavy user (S2) p95: PostgreSQL 3.0 ms, Elasticsearch 6.9 ms, ClickHouse 31.6 ms, Cassandra 157 ms. A large group does not make a page slower in any database |
+| Q3 | Security | A permission is removed | Deadline to be set by the client | Removed grant gone from search (S7, p50, incl. API round trips): PostgreSQL 3.5 ms, ClickHouse 10 ms, Cassandra 53 ms, Elasticsearch 961 ms (refresh `wait_for`) |
 | Q4 | Scalability | Data grows to 1.4 B and beyond | Latency stays within Q1; growth path known | Not measured |
-| Q5 | Ingest | New documents with ACLs arrive during searches | Rate to be set by the client | PostgreSQL at 1 M: 80–100 documents/s from one sequential writer through the API; searches kept their throughput meanwhile (S9, S10). Bulk import: 1 M documents in 56 s |
-| Q6 | Modifiability | A storage technology is replaced | No API or test changes | Supported so far: the Cassandra branch changes only its adapter and dependencies |
+| Q5 | Ingest | New documents with ACLs arrive during searches | Rate to be set by the client | One sequential writer through the API (S9): Cassandra 304, PostgreSQL 240, ClickHouse 118, Elasticsearch 1.1 documents/s. Searches kept their throughput during ingest (S10). Bulk import of 1 M: 11–17 s, Cassandra 142 s |
+| Q6 | Modifiability | A storage technology is replaced | No API or test changes | Supported: six adapters for five databases (two PostgreSQL variants, ClickHouse, Elasticsearch, OpenSearch, Cassandra) plus the in-memory reference were added without changing the REST API (`server.mjs`); each needed only its adapter file and one registration line. The contract tests gained one test during the project, and the benchmark needs one hooks file per database |
 | Q7 | Testability | A new implementation must return correct results | Automatic check | Done: contract tests compare results with a brute-force answer |
-| Q8 | Cost | Storage for one approach | Fits the client's budget (unknown) | PostgreSQL at 1 M: 1.24 GB (read), 3.41 GB (hybrid) |
+| Q8 | Cost | Storage for one approach | Fits the client's budget (unknown) | At 1 M: ClickHouse 0.23 GB, Cassandra 0.40 GB, Elasticsearch 0.63 GB, PostgreSQL 1.24 GB (hybrid 3.41 GB) |
 
 Security is listed separately from performance on purpose. A stale permission
 in a search result exposes data, so faster reads cannot simply be traded against it.
@@ -224,7 +225,7 @@ sequenceDiagram
 | ADR-3 | Where group permissions are expanded | Measured for PostgreSQL only; per-database |
 | ADR-4 | Where the index lives relative to the source of truth | **Open**, needs client input |
 | ADR-5 | Keyset pagination ordered by DID | Implemented, assumption to confirm |
-| ADR-6 | Which database to recommend | **Open**, needs benchmarks |
+| ADR-6 | Which database to recommend | Preliminary: PostgreSQL, alternative Elasticsearch |
 
 ### ADR-1: Search through an inverted access index
 
@@ -258,7 +259,8 @@ sequenceDiagram
     896 M rows for 1 M documents.
   - Hybrid: precompute direct grants and small groups, resolve large groups on read.
 - **Evidence (PostgreSQL, 1 M documents, shared benchmark run of 2026-11-09
-  on one laptop; `results/postgres/benchmark-1m/` on branch `adapter/postgres`):**
+  on one laptop, `results/postgres/benchmark-1m/`; the hybrid was not part of
+  the final run):**
 
   | Metric | Fan-out on read | Hybrid |
   | --- | ---: | ---: |
@@ -277,8 +279,13 @@ sequenceDiagram
   hybrid only helps users with many small groups, and it costs storage, import
   time and write speed. This could change with 10 M and 100 M results or real
   client figures.
-- **Other databases:** each owner records their own choice here. The Cassandra
-  branch currently uses read-time fan-out with bucketing.
+- **Other databases:** all of them use fan-out on read. They differ in how a
+  page is assembled:
+  - Elasticsearch: one `terms` query with early termination;
+  - ClickHouse: `FINAL` over versioned rows;
+  - Cassandra: bucketed partitions merged and sorted in the API.
+
+  See [`analysis.md`](analysis.md), section 3.
 
 ### ADR-4: Where the index lives relative to the source of truth (open)
 
@@ -302,14 +309,27 @@ implement or measure synchronization.
   sorting by date or filtering by metadata, which would require a different
   design. That makes it the assumption most worth confirming with the client.
 
-### ADR-6: Which database to recommend (open)
+### ADR-6: Which database to recommend (preliminary)
 
-Decided from the shared benchmark on identical datasets, weighed against the
-quality requirements in section 3. Each owner runs `npm run bench -- --adapter <name>`
-on the same machine with the same limits and commits the results;
-`npm run bench:compare` then produces the comparison table and warns when runs
-are not comparable. Not yet possible: only PostgreSQL has results from the
-shared runner.
+- **Context:** the final run measured all four databases on one machine with
+  identical data and options (1 M documents). The full analysis is in
+  [`analysis.md`](analysis.md).
+- **Preliminary decision:** **PostgreSQL with fan-out on read.** It was the
+  fastest in every search scenario, the fastest at revocation (3.5 ms) and had
+  the highest concurrency. It is also the simplest to operate.
+- **Alternative:** **Elasticsearch**, if the client needs metadata search or
+  horizontal scaling and accepts a refresh delay (about 1 s) before a permission
+  change shows up in search.
+- **Not recommended for this query:**
+  - ClickHouse: slow per-user search and poor concurrency; good for storage
+    and analytics.
+  - Cassandra: merging in the API makes search 50–110× slower than PostgreSQL;
+    usable only behind a separate search index.
+- **What could change it:**
+  - 10 M and 100 M results showing PostgreSQL degrading;
+  - 1.4 B not fitting on one server;
+  - a requirement to sort or filter by metadata (ADR-5);
+  - the client's real ACL figures.
 
 ## 6. Quality evaluation
 

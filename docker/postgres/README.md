@@ -128,38 +128,38 @@ Each variant is imported into its own schema in `sare_bench` (`bench_read`,
 `--reset` only replaces those two schemas. The cold runs restart the
 `postgres` container. Results go to `results/postgres/<dataset>/`.
 
-The run of 2026-11-02 below was made with the earlier PostgreSQL-only runner
-(`api/bench/postgres.mjs`, result schema 1), which the shared runner replaces.
+## Results (final run, 2026-11-15)
 
-## First measurements (benchmark-1m)
+Shared benchmark on the team's benchmark machine: i9-13900KF, Windows 11 +
+Docker Desktop, container limited to 4 CPU / 8 GB, `benchmark-1m`, default
+options. Only variant 1 (`postgres`) was part of this run. The comparison with
+the other databases is in [`docs/analysis.md`](../../docs/analysis.md), and the
+raw data is in
+[`results/postgres/benchmark-1m/run-2026-11-15T21-30-32-256Z`](../../results/postgres/benchmark-1m/run-2026-11-15T21-30-32-256Z/results.json).
 
-Laptop, Windows 11 + Docker Desktop, PostgreSQL 17.5 with the committed
-`postgresql.conf`, limits 4 CPU / 8 GB, warm cache. Not yet a benchmark run:
-30 sequential requests per row. "API" is the `Server-Timing` header (adapter
-plus driver plus the Docker Desktop network hop); "DB" is the mean execution
-time in `pg_stat_statements`.
+| Scenario | Result (API Server-Timing, p50 / p95) |
+| --- | ---: |
+| Import, 1 M documents | 11.4 s |
+| Storage | 1.24 GB |
+| S1 typical user | 1.11 / 1.80 ms |
+| S2 heavy user (32 sources) | 2.32 / 3.03 ms |
+| S3 only the org-wide group | 1.10 / 2.01 ms |
+| S4 empty user | 0.45 / 0.78 ms |
+| S5 heavy user, deep page | 2.40 / 3.19 ms |
+| S6 org-wide / largest regular group | 0.93 / 0.84 ms (p50) |
+| First request after a restart, S1 / S2 | 7.0 / 3.9 ms |
+| S7 add / remove a grant | 2.53 / 2.62 ms (p50) |
+| S7 removed grant gone from search after | 3.5 ms (p50) |
+| S8 add / remove 3 memberships | 3.70 / 3.67 ms (p50) |
+| S11 read / update metadata | 0.43 / 2.43 ms (p50) |
+| S9 ingest, one sequential writer | 240 documents/s |
+| S10 10 / 50 / 100 clients | 3 964 / 3 345 / 2 512 searches/s, client p95 4 / 42 / 96 ms |
+| S10 100 clients with ingest | 2 388 searches/s, client p95 97 ms |
 
-| | Value |
-| --- | --- |
-| Import (1 M documents, 3 M grants, ~30 k memberships) | 87 s (58 s in an earlier run on the same laptop) |
-| Storage: documents / acl / whole database | 798 MB / 386 MB / 1.2 GB |
-
-| Scenario | Request | API p50 | API min |
-| --- | --- | ---: | ---: |
-| S1 | typical user `u00005005`, first 100 | 5.6 ms | 2.5 ms |
-| S2 | heavy user `u00000001` (32 keys), first 100 | 8.3 ms | 4.0 ms |
-| S4 | empty user `u00010000` | 4.5 ms | 2.1 ms |
-| S5 | heavy user, `after=900000` | 8.4 ms | 4.3 ms |
-| S6 | org-wide group `g00000001` | 6.6 ms | 2.7 ms |
-| S6 | largest regular group `g00000002` | 6.4 ms | 2.3 ms |
-
-The database executes the user searches in 0.5–1.6 ms on average and the
-group search in 1.0 ms, with zero planning time (means over all users in the
-run; the heavy user alone takes about 2.2 ms, see the comparison below). The
-rest of the API time is spent outside query execution: driver, JSON parsing
-and the Docker Desktop network hop. That split was not measured separately.
-Run the real benchmark on Linux or on the benchmark machine, and report
-percentiles.
+PostgreSQL was the fastest of the four databases in every search scenario and
+in revocation, and had the highest concurrency. Throughput falls from 10 to 100
+clients; whether PostgreSQL's 4 CPUs or the 4 API processes were the limit was
+not measured on this machine.
 
 ## Variant 2: hybrid fan-out on write (`postgres-fanout-write`)
 
@@ -210,72 +210,14 @@ The contract test `access through several paths survives removing one of
 them` covers these rules. All tests pass with `PG_FANOUT_MAX_MEMBERS` 0,
 50 and 100000, and with `PG_PARTITIONS=0`.
 
-### Comparison on benchmark-1m
+### Variant comparison (laptop, 2026-11-09)
 
-Same laptop and setup as above. Search times are the median database
-execution time over 9 runs (`EXPLAIN ANALYZE`, first page of 100). Write
-times are the API's `Server-Timing` over 5 runs.
-
-| | Fan-out on read | Hybrid fan-out on write |
-| --- | ---: | ---: |
-| Import | 87 s | 142 s |
-| Storage (schema) | 1.2 GB | 3.25 GB (`user_documents` 2.1 GB) |
-| S1 typical user | 0.74 ms | 0.63 ms |
-| S2 heavy user | 2.22 ms | 1.13 ms |
-| S4 empty user | 0.07 ms | 0.08 ms |
-| S5 heavy user, `after=900000` | 2.60 ms | 1.07 ms |
-| S7 add / remove a small-group grant | 4–8 / 3–5 ms | 12–37 / 12–20 ms |
-| S8 add 3 small groups to a user | 12–24 ms | 25–32 ms |
-| S8 remove those 3 groups | 9–21 ms | 68–97 ms |
-
-Precomputing halves the heavy-user search but costs 2.7× the storage, 1.6×
-the import time and roughly 2–7× slower writes in the cases above. The S1
-difference is probably noise, because that user has 4 sources in both
-variants. Both variants are already in the low milliseconds at 1 M documents.
-Whether the difference matters depends on how they scale at 10 M and 100 M,
-and on how often ACLs and memberships change (mentor question 3).
-
-### Project benchmark run (2026-11-02, plugged in)
-
-This is the project team's run from the repeatable benchmark script, recorded
-separately from the earlier manual measurements above. It used generator v2,
-seed 42, three warm-cache runs, 30 measured requests per read scenario per run,
-five warmup requests, and five write samples per operation. The laptop was
-connected to power. Full measurements and the exact dataset manifest are in
-[`results.json`](../../results/postgres/benchmark-1m/run-2026-11-02T10-44-49-552Z/results.json)
-and the adjacent `manifest.json`.
-
-| Metric | Fan-out on read | Hybrid fan-out on write |
-| --- | ---: | ---: |
-| Import | 122.6 s | 412.1 s |
-| Storage | 1.24 GB | 3.41 GB |
-| S1 typical user, first page (p50 / p95) | 3.09 / 4.08 ms | 3.09 / 4.26 ms |
-| S2 heavy user, first page (p50 / p95) | 4.63 / 5.33 ms | 3.34 / 3.94 ms |
-| S3 org-wide-only user (p50 / p95) | 2.88 / 3.53 ms | 2.79 / 3.54 ms |
-| S4 empty user (p50 / p95) | 1.85 / 2.34 ms | 1.90 / 2.33 ms |
-| S5 heavy user, `after=900000` (p50 / p95) | 4.53 / 5.34 ms | 3.36 / 3.90 ms |
-| S6 org-wide group (p50 / p95) | 2.71 / 3.26 ms | 2.55 / 3.16 ms |
-| S6 largest regular group (p50 / p95) | 2.60 / 3.25 ms | 2.67 / 3.05 ms |
-| S7 grant add / remove (p50) | 3.61 / 3.09 ms | 10.86 / 10.94 ms |
-| S8 three memberships add / remove (p50) | 7.05 / 6.54 ms | 21.32 / 52.11 ms |
-
-In this run, hybrid fan-out reduced heavy-user search p50 by about 28%, while
-storage was 2.75× larger and import 3.36× slower. Membership changes were also
-slower with hybrid fan-out because they update the derived per-user index.
-Treat these as directional results from a single-client, warm-cache run on a
-Windows laptop and one PostgreSQL container; they do not establish performance
-at 1.4 B documents or under concurrent load. The separate earlier notebook/manual
-measurements above are not combined with this run.
-
-### Shared benchmark run (2026-11-09)
-
-This is the first run with the shared runner (`npm run bench:postgres -- --reset`,
-default options), from a clean working tree. It ran on a laptop with an
-i5-12450H (12 threads), Windows 11 and Docker Desktop, with the container
-limited to 4 CPU / 8 GB. Full data:
-[`results.json`](../../results/postgres/benchmark-1m/run-2026-11-09T22-06-26-988Z/results.json),
-[`summary.csv`](../../results/postgres/benchmark-1m/run-2026-11-09T22-06-26-988Z/summary.csv);
-`npm run bench:compare -- ../results/postgres` prints all tables.
+The hybrid was not part of the final run, so the two variants are compared
+from a shared-runner run on a laptop: i5-12450H, Windows 11 + Docker Desktop,
+4 CPU / 8 GB, clean working tree, default options
+([results](../../results/postgres/benchmark-1m/run-2026-11-09T22-06-26-988Z/results.json)).
+Absolute times are about 2–5× higher than on the benchmark machine; the ratios
+between the variants are what matters here.
 
 | Metric (API Server-Timing, p50 / p95) | Fan-out on read | Hybrid fan-out on write |
 | --- | ---: | ---: |
@@ -285,55 +227,56 @@ limited to 4 CPU / 8 GB. Full data:
 | S2 heavy user | 5.05 / 15.1 ms | 3.68 / 10.2 ms |
 | S3 org-wide-only user | 3.13 / 7.94 ms | 2.93 / 7.88 ms |
 | S5 heavy user, deep page | 4.86 / 15.8 ms | 3.19 / 11.7 ms |
-| S6 org-wide / largest group, p50 | 3.12 / 3.04 ms | 3.19 / 3.61 ms |
 | First request after restart, S1 / S2 | 13.1 / 5.4 ms | 56.0 / 18.6 ms |
 | S7 grant add / remove, p50 | 4.29 / 3.64 ms | 9.61 / 10.2 ms |
 | S7 removed grant gone from search, p50 | 9.5 ms | 13.1 ms |
 | S8 three memberships add / remove, p50 | 8.49 / 7.88 ms | 12.6 / 35.9 ms |
 | S9 ingest, one writer | 79 documents/s | 101 documents/s |
 | S10 10 / 100 clients | 539 / 698 searches/s | 619 / 677 searches/s |
-| S10 100 clients, client p95 | 210 ms | 230 ms |
 
-The picture matches the earlier runs:
+How the variants compare:
 
-- The hybrid makes the heavy user faster and the S8 removal slower.
-- The hybrid needs 2.75× the storage and 2× the import time.
-- The first search after a restart is slower for the hybrid, because its
-  extra `user_documents` table must be read from disk first.
+- The hybrid makes the heavy user about 30 % faster and the S8 removal about
+  4.5× slower.
+- It needs 2.75× the storage and 2× the import time.
+- Its first search after a restart is slower, because the extra
+  `user_documents` table must be read from disk first.
+- On the laptop, S10 was limited by the laptop, not PostgreSQL (PostgreSQL used
+  about 1.3 of its 4 CPUs), and p95 values vary by several milliseconds between
+  runs.
 
-Limits of this run:
+### Earlier measurements
 
-- **S10 does not measure PostgreSQL's capacity.** PostgreSQL used only about
-  1.3 of its 4 CPUs at 100 clients. With a single API process, the API was at
-  99 % of one core; the runner now uses 4 API processes and 4 load threads.
-  The remaining limit is most likely the laptop or the Docker Desktop network
-  layer (not verified). Compare S10 between databases only on the benchmark
-  machine.
-- **Throughput with ingest:** S10 with ingest came out slightly higher than
-  without, so the differences between those rows are noise.
-- **p95 values** vary by several milliseconds between runs on this laptop.
+These were superseded by the runs above and are kept for traceability only:
+
+- Manual measurements and `EXPLAIN ANALYZE` timings from 2026-10-30: query
+  plans, the cost of planning without prepared statements, and database-only
+  execution of 0.5–2.6 ms. They are recorded in the git history of this file.
+- The run of 2026-11-02 with the earlier PostgreSQL-only runner (result
+  schema 1):
+  [results](../../results/postgres/benchmark-1m/run-2026-11-02T10-44-49-552Z/results.json).
 
 ## Pros and cons
 
-Measured means the laptop runs on benchmark-1m described above. These are
-single-client runs, not the final benchmark, so they show direction rather
-than final values.
+Numbers for variant 1 come from the final run. The comparison between the
+variants comes from the laptop run, as a ratio.
 
 ### PostgreSQL in general
 
 | Pros | Cons |
 | --- | --- |
-| Transactions: a grant or membership change is visible to the next search (checked by the contract tests in both variants; the delay was not timed as S7/S8) | One server: hash partitions organise data on that server but do not spread it across machines, so 1.4 B documents must fit on one node or need an extra sharding layer (not tested) |
+| Transactions: a grant or membership change is visible to the next search; a removed grant was gone after 3.5 ms (S7), the fastest of the four databases | One server: hash partitions organise data on that server but do not spread it across machines, so 1.4 B documents must fit on one node or need an extra sharding layer (not tested) |
 | One conventional database: SQL, mature tooling, no extra service in the tested setup | Fast pages depend on one access pattern, ordering by DID; sorting or filtering by metadata needs a different plan and more indexes (not implemented) |
-| Bulk load is simple: `COPY`, then indexes, then `VACUUM (ANALYZE)` (1 M documents in 58–87 s) | Needs tuning that is easy to miss: without prepared statements ~2 ms went to planning across 16 partitions; without `VACUUM`, index-only scans did heap fetches |
+| Bulk load is simple: `COPY`, then indexes, then `VACUUM (ANALYZE)` (1 M documents in 11 s on the benchmark machine) | Needs tuning that is easy to miss: without prepared statements ~2 ms went to planning across 16 partitions; without `VACUUM`, index-only scans did heap fetches |
 | `jsonb` keeps all 63 `DOCMETA` columns without schema work and makes partial updates one statement | `jsonb` stores the field names in every row: `documents` takes 798 MB per 1 M documents, including its primary key. A typed table was not measured for comparison |
 
 ### Variant 1: fan-out on read (`postgres`)
 
 | Pros | Cons |
 | --- | --- |
-| Simplest model: one row per grant, no derived data to keep in sync | Search work grows with the number of a user's groups: 32 sources for the heavy user, which is the slower search here (2.2 ms vs 1.1 ms) |
-| Smallest storage (1.2 GB) and fastest import (87 s) | |
+| Simplest model: one row per grant, no derived data to keep in sync | Search work grows with the number of a user's groups: 32 sources for the heavy user, which is the slower search here (2.3 ms vs 1.1 ms p50) |
+| Fastest search of all four databases in every scenario, and the highest concurrency (about 4 000 searches/s at 10 clients) | |
+| Smaller storage (1.24 GB) and faster import than the hybrid | |
 | Fastest writes: a membership change only touches `memberships`, however many documents the groups grant | |
 | Group size does not affect page cost, thanks to the per-source `LIMIT`: the org-wide group needs at most `limit` index entries | |
 
@@ -341,22 +284,24 @@ than final values.
 
 | Pros | Cons |
 | --- | --- |
-| About 2× faster search for the heavy user (S2 and S5), who has half as many sources | No clear gain for the typical user, whose groups are all large in this dataset |
-| `PG_FANOUT_MAX_MEMBERS` trades storage against search work without changing the code | 2.7× the storage (3.25 GB) and 1.6× the import time (142 s) |
-| Large groups stay on read, which avoids the row explosion of a full fan-out (896 M rows at 1 M documents) | Slower writes; removing 3 small groups from a user is the worst case measured (68–97 ms vs 9–21 ms) |
+| About 30 % faster search for the heavy user (S2, S5), who has half as many sources | No clear gain for the typical user, whose groups are all large in this dataset |
+| `PG_FANOUT_MAX_MEMBERS` trades storage against search work without changing the code | 2.75× the storage (3.41 GB) and 2× the import time |
+| Large groups stay on read, which avoids the row explosion of a full fan-out (896 M rows at 1 M documents) | Slower writes; removing 3 memberships is the worst case measured (about 4.5× slower) |
 | | More code and more ways to be wrong: removals must check for other access paths, so it needed its own contract test |
 | | The list of precomputed groups is fixed at import and can go stale as groups grow; results stay correct, but cost can drift |
 
 ### Preliminary view
 
-Variant 1 is the better default so far. It is simpler and smaller, and it is
-already in the low milliseconds at 1 M documents, while variant 2 helps mainly
-the heavy user. Variant 2 becomes more attractive if the client's data has many
+Variant 1 is the better default. It is simpler and smaller, and on the
+benchmark machine it answers every search in about 1–2 ms at 1 M documents,
+while variant 2 helps mainly the heavy user. Across databases, PostgreSQL with
+variant 1 is the current lead candidate (see
+[`docs/analysis.md`](../../docs/analysis.md)). Variant 2 becomes more attractive if the client's data has many
 users in many small groups and ACLs rarely change. This is not a final
 recommendation; it depends on the open items below.
 
 Rough linear scaling of the storage measured at 1 M documents gives about
-1.7 TB for variant 1 and 4.6 TB for variant 2 at 1.4 B documents. This is only
+1.7 TB for variant 1 and 4.8 TB for variant 2 at 1.4 B documents. This is only
 an estimate: index depth, user counts and the threshold's effect will change
 it, so the 10 M and 100 M runs must replace it.
 
@@ -364,9 +309,9 @@ it, so the 10 M and 100 M runs must replace it.
 
 - Imports and searches on 10 M and 100 M documents, so no scaling claim is
   backed by data yet.
-- Concurrent searches (S10), sustained ingest (S9) and metadata read/update (S11).
-- Cold-cache runs and database-only query time.
-- More write samples; the current five samples make write p95 equal the maximum.
+- The hybrid variant on the benchmark machine.
+- Whether PostgreSQL or the API limits S10 at 100 clients on the benchmark machine.
+- A cold OS page cache: the cold runs restart only the database process.
 - Real client figures: the skew comes from generator assumptions, and the
   hybrid variant's benefit depends directly on them.
 
