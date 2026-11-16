@@ -1,3 +1,8 @@
+> **Archived.** This is the initial problem analysis from the start of the
+> project (October 2026), kept for reference. The current design is in
+> [`../architecture.md`](../architecture.md) and the results are in
+> [`../analysis.md`](../analysis.md).
+
 # Efficient Access Solutions for Big Data — Initial Analysis
 
 ## Current understanding

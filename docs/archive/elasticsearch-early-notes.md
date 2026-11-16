@@ -1,3 +1,6 @@
+> **Archived.** An early copy of the Elasticsearch notes. The current version is
+> [`docker/elasticsearch/README.md`](../../docker/elasticsearch/README.md).
+
 # Elasticsearch (approach C)
 
 Design note for the Elasticsearch adapter in
@@ -8,8 +11,8 @@ Design note for the Elasticsearch adapter in
 | `elasticsearch` | fan-out on read: group grants are resolved at query time | `<ES_INDEX>_documents`, `<ES_INDEX>_memberships` |
 
 The container is the `elasticsearch` profile of the root
-[`compose.yaml`](../../compose.yaml), see [`docker/README.md`](../README.md);
-node settings are in [`elasticsearch.yml`](elasticsearch.yml). The `kibana`
+[`compose.yaml`](../../compose.yaml), see [`docker/README.md`](../../docker/README.md);
+node settings are in [`elasticsearch.yml`](../../docker/elasticsearch/elasticsearch.yml). The `kibana`
 profile adds a web console (Dev Tools) at http://localhost:5601; it is a
 development helper and must be stopped during measurements.
 
