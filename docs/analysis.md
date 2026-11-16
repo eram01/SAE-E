@@ -228,16 +228,3 @@ fits only as the write store behind a separate search index.
   for clusters, and their strengths, distribution and replication, were not
   exercised.
 - **Uncommitted working tree** during the runs (section 1).
-
-## 7. Open items before the final report
-
-| Item | Who |
-| --- | --- |
-| Review and correct your database's section | each owner |
-| Run the PostgreSQL hybrid on the same machine (`npm run bench -- --adapter postgres-fanout-write`, about 5 min) | whoever has the i9 machine |
-| Run Elasticsearch with `ES_REFRESH=false` to show the write and visibility trade-off; run OpenSearch | Elasticsearch owner |
-| Update `docs/CASSANDRA_ANALYSIS.md` with the new numbers and the 10 M run | Cassandra owner |
-| ClickHouse notes (design, pros and cons), like the other databases have | ClickHouse owner |
-| 10 M and 100 M on one machine, or a decision to report 1 M only plus the projection | team |
-| Client answers: revocation deadline, sorting and filtering needs, real ACL figures | contact person |
-| Fill in ADR-6 in `architecture.md` from the final version of this document | team |
