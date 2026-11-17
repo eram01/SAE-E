@@ -215,3 +215,18 @@ vyhledávacím indexem.
 - **Jeden uzel pro každou databázi.** Cassandra i Elasticsearch jsou navrženy
   pro clustery a jejich silné stránky, distribuce a replikace, nebyly
   vyzkoušeny.
+
+## 7. Otázky pro zadavatele:
+
+Pro potřeby předmětu bychom potřebovali více informací o vašem systému. Hlavně nás zajímá 
+architektura systému, tedy:
+
+- Jak přesně jsou uložena ACL
+  - Odkud se ACL berou
+  - Jsou synchronizované s nějakým jiným systémem
+- S čím je DB propojená
+  - Jaké systémy z ní čtou
+  - Jaké systémy do ní zapisují
+- Jak byste zhodnotil citlivost různých dat v systému
+  - Je citlivý už samotný název nebo metadata dokumentu
+- Hodně by nám pomohl nějaký diagram, máte něco takového
