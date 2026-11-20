@@ -1,0 +1,117 @@
+{
+  "schema_version": 2,
+  "generator_version": 2,
+  "format": "jsonl",
+  "encoding": "utf-8",
+  "configuration": {
+    "documents": 10000000,
+    "users": 50000,
+    "groups": 5000,
+    "acl-per-document": 3,
+    "groups-per-user": 2,
+    "heavy-users": 10,
+    "heavy-groups-per-user": 30,
+    "empty-users": 1,
+    "org-wide-groups": 1,
+    "org-wide-grant-rate": 0.02,
+    "group-grant-rate": 0.8,
+    "zipf-exponent": 1,
+    "nulls": "omit",
+    "chunk-size": 100000,
+    "seed": 42
+  },
+  "acl_semantics": "allow-only read; direct user OR flat group membership",
+  "datasets": {
+    "users": {
+      "records": 50000,
+      "parts": 1,
+      "path": "users/part-*.jsonl"
+    },
+    "groups": {
+      "records": 5000,
+      "parts": 1,
+      "path": "groups/part-*.jsonl"
+    },
+    "memberships": {
+      "records": 150277,
+      "parts": 2,
+      "path": "memberships/part-*.jsonl"
+    },
+    "documents": {
+      "records": 10000000,
+      "parts": 100,
+      "path": "documents/part-*.jsonl"
+    },
+    "acl": {
+      "records": 30000000,
+      "parts": 300,
+      "path": "acl/part-*.jsonl"
+    }
+  },
+  "benchmark_principals": {
+    "heavy_user": "u00000001",
+    "typical_user": "u00025005",
+    "empty_user": "u00050000",
+    "org_wide_group": "g00000001",
+    "largest_regular_group": "g00000002",
+    "smallest_group": "g00004957"
+  },
+  "largest_groups": [
+    {
+      "group_id": "g00000002",
+      "direct_documents": 2415233,
+      "members": 5516
+    },
+    {
+      "group_id": "g00000003",
+      "direct_documents": 1273648,
+      "members": 2796
+    },
+    {
+      "group_id": "g00000004",
+      "direct_documents": 862082,
+      "members": 1845
+    },
+    {
+      "group_id": "g00000005",
+      "direct_documents": 651423,
+      "members": 1310
+    },
+    {
+      "group_id": "g00000006",
+      "direct_documents": 524304,
+      "members": 1059
+    }
+  ],
+  "smallest_groups": [
+    {
+      "group_id": "g00004912",
+      "direct_documents": 492,
+      "members": 11
+    },
+    {
+      "group_id": "g00004794",
+      "direct_documents": 491,
+      "members": 11
+    },
+    {
+      "group_id": "g00004957",
+      "direct_documents": 482,
+      "members": 10
+    }
+  ],
+  "top_direct_user_grants": [
+    {
+      "user_id": "u00000001",
+      "direct_documents": 514807
+    },
+    {
+      "user_id": "u00000002",
+      "direct_documents": 259811
+    },
+    {
+      "user_id": "u00000003",
+      "direct_documents": 174388
+    }
+  ]
+}
