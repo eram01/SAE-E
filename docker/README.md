@@ -1,5 +1,9 @@
 # Docker setup
 
+For the colleague running 10M and larger datasets, use the
+[benchmark handoff](BENCHMARK.md) and root `.env.benchmark.example` preset
+(8 CPUs / 16 GiB per database). The defaults below remain for development.
+
 All databases run from one [`compose.yaml`](../compose.yaml) in the
 repository root, one Compose profile per database. Everyone uses the same
 pinned images, the same server configuration from this folder and the same
