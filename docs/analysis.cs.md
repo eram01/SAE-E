@@ -222,11 +222,11 @@ Pro potřeby předmětu bychom potřebovali více informací o vašem systému. 
 architektura systému, tedy:
 
 - Jak přesně jsou uložena ACL
-  - Odkud se ACL berou
-  - Jsou synchronizované s nějakým jiným systémem
+  - Odkud se ACL berou --> ACL jsou definované přístupem na spis. Představte si velký úřad, který vede spisy, třeba stavební řízení (jedná žádost o stavební povolení = jeden spis). Každý spis obsahuje sadu dokumentů. Buď existuje přístup na celý spis = na všechny dokumenty je stejný. Nebo se mohou řídit přístupy na jednotlivý dokument v každém spisu.
+  - Jsou synchronizované s nějakým jiným systémem --> Ano. Nad nimi je vždy nějaká aplikace, která udržuje jednotlivá ACL, resp. nastavuje je.
 - S čím je DB propojená
-  - Jaké systémy z ní čtou
-  - Jaké systémy do ní zapisují
+  - Jaké systémy z ní čtou --> zjednodušeně je možné napsat, že jsou to agendové systémy. Nechci moc uvádět do vaší práce konkrétní úřad. Poku je to možné, tak uvádějte statní správu nebo úřad státní správy.
+  - Jaké systémy do ní zapisují --> viz výše. Je jich do 10 a týkají se jednoltivých agend úřadu.
 - Jak byste zhodnotil citlivost různých dat v systému
-  - Je citlivý už samotný název nebo metadata dokumentu
+  - Je citlivý už samotný název nebo metadata dokumentu --> Berte to tak, že se jedná o citlivé údaje. Nicméně to nemá vliv na to technické řešení.
 - Hodně by nám pomohl nějaký diagram, máte něco takového
