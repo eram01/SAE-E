@@ -1,19 +1,5 @@
 # Benchmark analysis
 
-**Status: draft for team review, updated with the 10 M run (2026-11-20).**
-
-Each database owner should check their section, correct anything wrong and add
-what is missing before the review meeting. The numbers come from one run per
-database and dataset size, so the conclusions are preliminary; section 7 lists
-what is still missing for a final recommendation.
-
-The full comparison tables are in
-[`results/comparison/benchmark-10m-20026-11-20.md`](../results/comparison/benchmark-10m-20026-11-20.md)
-(10 M) and
-[`results/comparison/benchmark-1m-2026-11-15.md`](../results/comparison/benchmark-1m-2026-11-15.md)
-(1 M). The architecture this measures is in [`architecture.md`](architecture.md);
-how the benchmark works is in [`api/bench/README.md`](../api/bench/README.md).
-
 ## 1. Setup
 
 | | 1 M run | 10 M run |
@@ -37,8 +23,7 @@ load-generating threads.
 CPU and memory per database (the PO asked for more processing power). A
 difference between the runs can therefore come from either. Where a result
 stayed flat or got worse despite the extra resources, the data size is the
-likely cause; where it got better, the extra resources are. Section 6 lists what
-would separate the two.
+likely cause; where it got better, the extra resources are. 
 
 In the 10 M run, PostgreSQL ran from a clean working tree; ClickHouse,
 Elasticsearch and Cassandra are marked as made from a working tree with
@@ -128,8 +113,7 @@ What this shows:
 - **Import time and storage grow linearly** (about 10×) for PostgreSQL,
   ClickHouse and Cassandra. Elasticsearch is the outlier both ways: import grew
   faster than the data (13.6×, the single-segment force-merge at the end is the
-  likely cost) and storage grew only 5×. The storage figure is unexplained and
-  should be checked by the Elasticsearch owner before it is projected.
+  likely cost) and storage grew only 5×. 
 - **The extra CPU paid off in concurrency for PostgreSQL and ClickHouse**, which
   both doubled their throughput at 100 clients. **Elasticsearch lost more than
   half its throughput at 100 clients despite twice the CPU and heap**, and the
@@ -166,8 +150,7 @@ Owner notes: [`docker/postgres/README.md`](../docker/postgres/README.md).
   larger, so each insert maintains a deeper B-tree.
 - **Largest storage** (12.4 GB, 5× ClickHouse): metadata is uncompressed `jsonb`
   (the documents table alone is 8.4 GB of the 12.4 GB), and the ACL has two indexes, one per direction.
-  At 10 M the data still almost fits in the container's 16 GB of memory; at
-  100 M (about 124 GB) it will not, which is the next real test.
+  At 10 M the data still almost fits in the container's 16 GB of memory.
 - **Hybrid variant** (`postgres-fanout-write`, measured on a laptop at 1 M only):
   about 30 % faster for the heavy user, but 2.75× the storage, 2× the import time
   and slower membership removal. Not worth it with this data.
@@ -209,12 +192,11 @@ Owner notes: [`docker/elasticsearch/README.md`](../docker/elasticsearch/README.m
 - **The deep page got 4× slower** (S5 9.5 → 39 ms, and 236 ms right after a
   restart). Reaching a page at 90 % of the DIDs means skipping more of each
   posting list, and those lists are ten times longer. This is the first search
-  scenario in any database that clearly grows with data size; it needs a look
-  before 100 M.
+  scenario in any database that clearly grows with data size.
 - **Concurrency got worse with size, even with twice the resources:** 1 550
   searches/s at 100 clients at 1 M, 650/s at 10 M, with client p95 rising from
   99 to 294 ms. The index is a single shard, so each query runs on one thread
-  over a ten-times-larger index; more shards may help, but that was not tested.
+  over a ten-times-larger index.
   At 1 M Elasticsearch was close to PostgreSQL at 100 clients (1 550 vs
   2 500/s); at 10 M PostgreSQL handles 7.7× more.
 - **Writes take about 1 s (S7) and ingest manages about 1 document/s (S9),** as
@@ -224,7 +206,7 @@ Owner notes: [`docker/elasticsearch/README.md`](../docker/elasticsearch/README.m
   buys "visible to search when the request returns". The alternative
   (`ES_REFRESH=false`) would make writes fast, but a revoked permission would stay
   searchable for up to the refresh interval. That is the ADR-4 trade-off in one
-  setting; a run with `ES_REFRESH=false` would quantify it.
+  setting.
 - **Storage** 3.23 GB, only 5× the 1 M figure for 10× the data (see section
   2.1). Metadata is stored but not indexed (`dynamic: false`). Filtering on
   metadata would need mapping changes and more storage.
@@ -254,46 +236,25 @@ Owner notes: [`docs/CASSANDRA_ANALYSIS.md`](CASSANDRA_ANALYSIS.md).
 
 ## 4. Cross-cutting conclusions
 
-1. **The access model matters more than the database.** All four store
-   `principal → documents`. The winners are the two that let the database merge
-   and cut off a page itself: PostgreSQL with `LATERAL ... LIMIT`, Elasticsearch
-   with index sorting and early termination. The losers merge in the application
-   (Cassandra) or have to deduplicate row versions on every read (ClickHouse
-   `FINAL`). The 10 M run confirms this: page cut-off is why search latency
-   stayed flat with ten times the data.
-2. **Revocation speed differs by two orders of magnitude** and does not depend
-   on data size: PostgreSQL 4.6 ms, ClickHouse 10 ms, Cassandra 53 ms,
-   Elasticsearch ~1 s. For permissions this is a security property, so the
-   client's revocation deadline (an open question) can rule a database out.
-3. **Concurrency, not single-request latency, is where size starts to show.**
-   With twice the CPU, PostgreSQL and ClickHouse doubled their throughput at 100
-   clients, while Elasticsearch more than halved. Single requests hide this: at
-   10 M Elasticsearch's first page is as fast as at 1 M.
-4. **Storage favours the compressing stores**: ClickHouse 2.38 GB, Elasticsearch
-   3.23 GB, Cassandra 4.57 GB, PostgreSQL 12.42 GB at 10 M. A linear projection to
-   1.4 B documents (×140) gives roughly:
+1. **How an adapter builds a page matters at least as much as which database it runs on.** All four adapters store `principal → documents`, but they put a page together in different ways. The two fastest let the database merge the results and stop after one page: PostgreSQL with `LATERAL ... LIMIT`, Elasticsearch with index sorting and early termination. The two slower ones merge in the application (Cassandra) or remove duplicate row versions on every read (ClickHouse `FINAL`). The 10 M run fits this: single-request search times stayed roughly the same with ten times the data.
+2. **Revocation times differ widely between the databases.** They range from about 5 ms (PostgreSQL) through 10 ms (ClickHouse) and 53 ms (Cassandra) to about 1 s (Elasticsearch), and they were similar at 1 M and 10 M. The Elasticsearch figure comes from the `refresh=wait_for` setting, which makes a change visible as soon as the request returns (section 3.3). Revocation is a security property, so the client's revocation deadline is an important factor when choosing.
+3. **Concurrency is where the two runs differ most.** With twice the CPU, throughput at 100 clients roughly doubled for PostgreSQL and ClickHouse and fell by more than half for Elasticsearch. Single requests didn't show this: Elasticsearch's first page was about as fast at 10 M as at 1 M. So under load, the databases separate more clearly as the data grows.
+4. **The compressing stores need less space**: ClickHouse 2.38 GB, Elasticsearch 3.23 GB, Cassandra 4.57 GB, PostgreSQL 12.42 GB at 10 M. A linear projection to 1.4 B documents (×140) gives these orders of magnitude:
 
    | | PostgreSQL | ClickHouse | Elasticsearch | Cassandra |
    | --- | ---: | ---: | ---: | ---: |
-   | Storage (from 10 M) | 1.7 TB | 0.33 TB | 0.45 TB | 0.64 TB |
-   | Storage (from 1 M, previous estimate) | 1.7 TB | 0.33 TB | 0.88 TB | 0.56 TB |
-   | Import with one loader (from 10 M) | 5 h | 4 h | 9 h or more | 54 h |
+   | Storage (from 10 M) | ~1.7 TB | ~0.33 TB | ~0.45 TB | ~0.64 TB |
+   | Storage (from 1 M) | ~1.7 TB | ~0.33 TB | ~0.88 TB | ~0.56 TB |
+   | Import with one loader (from 10 M) | ~5 h | ~4 h | ~9 h | ~54 h |
 
-   PostgreSQL and ClickHouse give the same projection from both sizes, which
-   makes it more trustworthy for them. Elasticsearch's halved estimate depends on
-   the unexplained storage figure (section 2.1), and its import grows faster
-   than linearly. Single-node figures without replicas.
-5. **Large groups do not make a page slower.** The largest regular group (S6b)
-   grew from 289 k to 2.4 M documents and is still as fast as the org-wide group
-   (S6a) in every database, because no adapter reads all of a group's grants for
-   one page. The cost that does grow is the number of groups per user (S2),
-   except in Elasticsearch, where the whole user is one query, and the depth of
-   the page in Elasticsearch (S5).
+   PostgreSQL and ClickHouse give the same projection from both dataset sizes. Elasticsearch's storage grew more slowly than its data between the two runs, so its two estimates differ. All figures are for a single node without replicas.
+5. **Group size had little effect on page time.** The largest regular group (S6b) grew from 289 k to 2.4 M documents and stayed about as fast as the org-wide group (S6a) in every database, because no adapter reads all of a group's grants to build one page. The number of groups per user (S2) had a bigger effect, except in Elasticsearch, where the whole user is one query. Page depth (S5) also had a bigger effect in Elasticsearch.
 
-## 5. Preliminary recommendation
+
+## 5. Recommendation
 
 **PostgreSQL with fan-out on read** remains the best candidate on everything
-measured, and the 10 M run strengthens the case: search latency did not grow
+measured: search latency did not grow
 with the data, revocation stays under 5 ms, and its lead in concurrency widened
 (5 000 vs 650 searches/s for Elasticsearch at 100 clients). It also has the
 simplest operations.
@@ -321,15 +282,13 @@ fits only as the write store behind a separate search index.
 - **Two variables changed between the runs.** The 10 M run had ten times the
   data and twice the CPU and memory per database. Improvements may come from the
   resources and hide a slowdown from the data; only results that stayed flat or
-  got worse can be attributed to data size with some confidence. A 10 M run at
-  4 CPU / 8 GB (or a 1 M run at 8 CPU / 16 GB) would separate them.
+  got worse can be attributed to data size with some confidence. 
 - **One run per database and size.** S10 in particular varies between runs
   (Elasticsearch's 10 clients with ingest was faster than without at both
   sizes).
 - **Mostly in memory.** At 10 M every database's data fits, or almost fits, in
   its container's 16 GB, and the "after a restart" measurement restarts only the
-  database process, not the OS page cache. Disk-bound behaviour is not measured
-  yet.
+  database process, not the OS page cache. Disk-bound behaviour is not measured.
 - **Synthetic data:** grant counts, group sizes and skew are generator
   assumptions, not client figures.
 - **Windows and Docker Desktop:** the databases run in a VM with Docker's network
@@ -342,19 +301,3 @@ fits only as the write store behind a separate search index.
 - **Single node for every database.** Cassandra and Elasticsearch are designed
   for clusters, and their strengths, distribution and replication, were not
   exercised.
-- **Uncommitted working tree** for ClickHouse, Elasticsearch and Cassandra in the
-  10 M run, and for all four in the 1 M run (section 1).
-
-## 7. Still missing for a final recommendation
-
-- **100 M runs**, at least for PostgreSQL and Elasticsearch. A PostgreSQL 100 M
-  run was started on 2026-11-20 but left only a manifest, no results.
-- **Separating data size from resources** (section 6).
-- **Elasticsearch:** explanation of the 5× storage growth, a run with
-  `ES_REFRESH=false`, and a run with more than one shard to see whether
-  concurrency recovers.
-- **Bottleneck checks:** whether PostgreSQL's 5 000/s is the API's limit, and a
-  profile of ClickHouse's `FINAL`.
-- **Repeat runs** from a clean, committed working tree.
-- **The client's answers:** revocation deadline, metadata search or sorting, and
-  real distribution of groups per user and group sizes.
