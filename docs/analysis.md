@@ -1,5 +1,8 @@
 # Benchmark analysis
 
+The statements that create each database's objects, and the query each one
+runs, are in [`schema.md`](schema.md).
+
 ## 1. Setup
 
 | | 1 M run | 10 M run |
@@ -226,7 +229,12 @@ Owner notes: [`docs/CASSANDRA_ANALYSIS.md`](CASSANDRA_ANALYSIS.md).
   partitions, then merges and sorts them in Node.js. That work happens for every
   search in the API, not in the database, so more database CPU does not help.
   The heavy user got 28 % slower with the data (137 → 176 ms), because the merge
-  handles more rows.
+  handles more rows. The adapter also reads **whole partitions**: `did` is a
+  `text` column, so the query has no `did > ?` range and no `LIMIT`, and every
+  search reads all grants of each of the user's groups in the bucket (up to
+  289 k rows for the largest group at 1 M; see [`schema.md`](schema.md),
+  section 5). A numeric `did` with a range and a limit would let each partition
+  stop after one page; this was not tried.
 - **Revocation** shows up in search after about 53 ms, unchanged.
 - **Slowest import:** 23 minutes for 10 M on the shared machine (the earlier
   10 M run on a laptop took 66–84 min). Linear, so 1.4 B would take about two

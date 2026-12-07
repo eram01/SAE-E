@@ -5,7 +5,8 @@ with ACLs, optimised for "find the documents a specific person can access".
 
 | Path | Content |
 | --- | --- |
-| [`docs/analysis.md`](docs/analysis.md) | **Results**: comparison of the databases, findings, preliminary recommendation |
+| [`docs/analysis.md`](docs/analysis.md), [`docs/analysis.cs.md`](docs/analysis.cs.md) | **Results**: comparison of the databases, findings, recommendation (English, Czech) |
+| [`docs/schema.md`](docs/schema.md), [`docs/schema.cs.md`](docs/schema.cs.md) | **Schemas**: statements that create every database object, and the main query of each database (English, Czech) |
 | [`docs/architecture.md`](docs/architecture.md) | Architecture: views, quality requirements, decisions (ADRs) |
 | [`docs/PLAN.md`](docs/PLAN.md) | Original work plan, roles, benchmark methodology |
 | [`results/`](results/README.md) | Benchmark results; which runs are final |
