@@ -1,5 +1,8 @@
 # Analýza benchmarku
 
+Příkazy, kterými se zakládají objekty každé databáze, a dotaz, který každá
+databáze provádí, jsou v [`schema.cs.md`](schema.cs.md).
+
 ## 1. Prostředí
 
 | | Běh 1 M | Běh 10 M |
@@ -225,7 +228,12 @@ výsledků.
   uživatele a pak je sloučí a seřadí v Node.js. Tato práce probíhá při každém
   vyhledávání v API, ne v databázi, takže více CPU pro databázi nepomůže.
   Náročný uživatel se s objemem dat zpomalil o 28 % (137 → 176 ms), protože
-  slučování zpracovává více řádků.
+  slučování zpracovává více řádků. Adaptér navíc čte **celé partitions**:
+  sloupec `did` je typu `text`, takže dotaz nemá rozsah `did > ?` ani `LIMIT`
+  a každé vyhledávání přečte všechna oprávnění každé skupiny uživatele
+  v daném bucketu (až 289 k řádků pro největší skupinu při 1 M; viz
+  [`schema.cs.md`](schema.cs.md), sekce 5). Číselné `did` s rozsahem a limitem
+  by každé partition umožnilo skončit po jedné stránce; to se nezkoušelo.
 - **Odebrání oprávnění** se ve vyhledávání projeví asi po 53 ms, beze změny.
 - **Nejpomalejší import:** 23 minut pro 10 M na sdíleném stroji (dřívější běh
   s 10 M na notebooku trval 66–84 min). Roste lineárně, takže 1.4 B by s jedním
