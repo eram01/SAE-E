@@ -1,4 +1,4 @@
-# SAE-E: Efficient Access Solutions for Big Data
+# SAR-E: Efficient Access Solutions for Big Data
 
 Evaluation of databases for storing over a billion document metadata records
 with ACLs, optimised for "find the documents a specific person can access".
